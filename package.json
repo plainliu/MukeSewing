@@ -1,0 +1,14 @@
+{
+  "name": "mukesewing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "中国传统平裁版型引擎（一人一版）",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "web": "node server.mjs",
+    "draft": "node cli.mjs"
+  }
+}

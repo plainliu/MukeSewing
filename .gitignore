@@ -1,0 +1,15 @@
+# 依赖
+node_modules/
+
+# 生成产物
+output/
+profiles/
+
+# 工具临时目录
+.screenshots/
+.trae-html-share-packages/
+
+# 系统与日志
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>MukeSewing · 平裁打版</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        MukeSewing
+        <span>平裁打版 · 一人一版</span>
+      </div>
+      <div id="gateBadge" class="badge idle">未建档</div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="side-head">
+          人档案
+          <button class="btn tiny" data-act="new">＋ 新建</button>
+        </div>
+        <ul id="profileList" class="plist"></ul>
+        <div class="side-actions">
+          <button class="btn tiny ghost" data-act="export-one">导出当前</button>
+          <button class="btn tiny ghost" data-act="export-all">导出全部</button>
+          <button class="btn tiny ghost" data-act="import">导入</button>
+        </div>
+        <input type="file" id="importFile" accept=".json,application/json" hidden />
+        <p class="hint">数据存于本机浏览器 localStorage，不上传。换机器用导出／导入 JSON。</p>
+      </aside>
+
+      <main class="steps" id="steps"></main>
+
+      <aside class="preview">
+        <div class="side-head">
+          纸样预览
+          <a id="download" class="btn tiny ghost" hidden>下载 SVG</a>
+        </div>
+        <div id="svgBox" class="svgbox"><p class="empty">尚未制版</p></div>
+        <div id="snapList" class="snaps"></div>
+      </aside>
+    </div>
+
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>
