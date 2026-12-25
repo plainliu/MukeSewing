@@ -1,20 +1,36 @@
 import { recommend } from './measure.mjs';
-import { EASE_BASE, EASE_PRESETS, LEGACY_STYLE_IDS } from './data.mjs';
+import {
+  DEFAULT_STYLE,
+  EASE_BASE,
+  LENGTH_TIERS,
+  LENGTH_TIER_DEFAULT,
+  LEGACY_STYLE_IDS,
+  MEASURE_ITEMS,
+  easeDefault,
+  easeDefaults,
+} from './data.mjs';
 
-/** 量体项标签 */
-export const MEASURE_LABELS = { B: '净胸围', W: '净腰围', N: '净领围', S: '总肩宽' };
+/** 量体项标签（由登记表派生，界面与命令行共用） */
+export const MEASURE_LABELS = Object.fromEntries(
+  Object.entries(MEASURE_ITEMS).map(([k, v]) => [k, v.label])
+);
 
 const now = () => new Date().toISOString();
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 
 /**
- * 第 1 步：建档。生成参考量体表，实际量体表初始全部为 recommended。
+ * 第 1 步：建档。款式与衣长档位在这里选定；生成参考量体表，实际量体表初始全部为 recommended。
+ * 放量按「款式 + 性别」的建议初始化（当前只有胸围有建议，其余取基线）。
  */
-export function createProfile({ id, body }) {
-  const ref = recommend(body);
+export function createProfile({ id, body, styleKey = DEFAULT_STYLE, tier }) {
+  if (tier !== undefined && LENGTH_TIERS[tier] === undefined) {
+    throw new Error(`未知衣长档位：${tier}（可选 ${Object.keys(LENGTH_TIERS).join(' / ')}）`);
+  }
+  const tierKey = tier ?? LENGTH_TIER_DEFAULT[body.sex] ?? '中长';
+  const ref = recommend(body, tierKey);
   const measurements = {};
-  for (const key of Object.keys(MEASURE_LABELS)) {
+  for (const key of Object.keys(MEASURE_ITEMS)) {
     measurements[key] = {
       value: r1(ref[key]),
       source: 'recommended',
@@ -25,6 +41,8 @@ export function createProfile({ id, body }) {
   }
   return {
     personId: id,
+    styleKey,
+    tier: tierKey,
     meta: {
       ...body,
       name: body.name ?? '',
@@ -35,7 +53,7 @@ export function createProfile({ id, body }) {
     measurements, // 实际量体表（唯一真源）
     reference: Object.fromEntries(Object.entries(measurements).map(([k, v]) => [k, v.value])), // 参考量体表快照
     revisions: [],
-    ease: { values: { ...EASE_BASE }, meta: {}, preset: null },
+    ease: { values: easeDefaults(styleKey, body.sex), meta: {} },
     cutSheet: null,
     snapshots: [],
   };
@@ -45,9 +63,9 @@ export function createProfile({ id, body }) {
  * R1：重算参考表，绝不改动已确认项（measured / adjusted / locked）。
  */
 export function refreshReference(profile) {
-  const ref = recommend(profile.meta);
+  const ref = recommend(profile.meta, profile.tier);
   const reference = {};
-  for (const key of Object.keys(MEASURE_LABELS)) {
+  for (const key of Object.keys(MEASURE_ITEMS)) {
     reference[key] = r1(ref[key]);
     const m = profile.measurements[key];
     if (m.source === 'recommended' && !m.locked) {
@@ -58,6 +76,17 @@ export function refreshReference(profile) {
   }
   profile.reference = reference;
   return profile;
+}
+
+/**
+ * 改衣长档位：只重算推荐项，手改过的衣长不动。
+ */
+export function setLengthTier(profile, tier) {
+  if (LENGTH_TIERS[tier] === undefined) {
+    throw new Error(`未知衣长档位：${tier}（可选 ${Object.keys(LENGTH_TIERS).join(' / ')}）`);
+  }
+  profile.tier = tier;
+  return refreshReference(profile);
 }
 
 /**
@@ -81,32 +110,36 @@ export function setMeasure(profile, key, value, reason = '') {
 }
 
 /**
- * 第 3 步：按款式预设给参考放量。已锁定的项不被覆盖。
+ * 单项量体重置回参考（推荐）值，并记一条修订。
  */
-export function applyPreset(profile, presetName) {
-  const preset = EASE_PRESETS[presetName];
-  if (!preset) throw new Error(`未知放量预设：${presetName}（可选 ${Object.keys(EASE_PRESETS).join(' / ')}）`);
-  profile.ease = profile.ease ?? { values: { ...EASE_BASE }, meta: {}, preset: null };
-  for (const [key, value] of Object.entries(preset)) {
-    if (profile.ease.meta?.[key]?.locked) continue;
-    profile.ease.values[key] = value;
-    profile.ease.meta[key] = {
-      ...(profile.ease.meta[key] ?? {}),
-      source: 'preset',
-      reason: `预设「${presetName}」`,
-      updatedAt: now(),
-    };
-  }
-  profile.ease.preset = presetName;
+export function resetMeasure(profile, key, reason = '重置为推荐值') {
+  if (!MEASURE_LABELS[key]) throw new Error(`未知量体项：${key}（可选 ${Object.keys(MEASURE_LABELS).join(' / ')}）`);
+  const prev = profile.measurements[key];
+  const value = r1(profile.reference[key]);
+  if (prev.source === 'recommended' && prev.value === value) return profile;
+  profile.measurements[key] = {
+    ...prev,
+    value,
+    source: 'recommended',
+    locked: false,
+    updatedAt: now(),
+  };
+  profile.revisions.push({ at: now(), field: key, from: prev.value, to: value, reason });
+  profile.measureVersion += 1;
   return profile;
 }
 
+/** 推荐放量：按当前款式+性别的建议值，没有建议时回落基线 */
+export function recommendedEase(profile, key) {
+  return easeDefault(profile.styleKey ?? DEFAULT_STYLE, profile.meta.sex, key);
+}
+
 /**
- * 第 4 步：裁缝逐项改放量，必须记理由。
+ * 第 3 步：裁缝逐项改放量，必须记理由。
  */
 export function setEase(profile, key, value, reason = '') {
   if (!(key in EASE_BASE)) throw new Error(`未知放量项：${key}（可选 ${Object.keys(EASE_BASE).join(' / ')}）`);
-  profile.ease = profile.ease ?? { values: { ...EASE_BASE }, meta: {}, preset: null };
+  profile.ease = profile.ease ?? { values: { ...EASE_BASE }, meta: {} };
   const prev = profile.ease.values[key];
   profile.ease.values[key] = Number(value);
   profile.ease.meta[key] = {
@@ -120,14 +153,37 @@ export function setEase(profile, key, value, reason = '') {
 }
 
 /**
+ * 单项放量重置回推荐值，并记一条修订（放量改动同样进快照）。
+ */
+export function resetEase(profile, key, reason = '重置为推荐值') {
+  if (!(key in EASE_BASE)) throw new Error(`未知放量项：${key}（可选 ${Object.keys(EASE_BASE).join(' / ')}）`);
+  profile.ease = profile.ease ?? { values: { ...EASE_BASE }, meta: {} };
+  const prev = profile.ease.values[key];
+  const value = recommendedEase(profile, key);
+  if (prev === value) return profile;
+  profile.ease.values[key] = value;
+  profile.ease.meta[key] = {
+    ...(profile.ease.meta[key] ?? {}),
+    source: 'base',
+    reason,
+    updatedAt: now(),
+  };
+  profile.revisions.push({ at: now(), field: `ease.${key}`, from: prev, to: value, reason });
+  return profile;
+}
+
+/**
  * R3：从成品尺寸反解放量。绝不直接写成衣尺寸，而是回写放量表。
  */
 export function resolveEase(profile, part, finished, style) {
   const m = profile.measurements;
   const map = {
     胸围: { key: 'eB', net: m.B.value },
+    腹围: { key: 'eA', net: m.A.value },
     领围: { key: 'eN', net: m.N.value },
     肩宽: { key: 'eS', net: m.S.value },
+    袖笼围: { key: 'eAH', net: m.AH.value },
+    袖肥: { key: 'eUA', net: m.UA.value },
     袖口围: { key: 'eC', net: style.CF },
   };
   const hit = map[part];
@@ -137,7 +193,7 @@ export function resolveEase(profile, part, finished, style) {
 }
 
 /**
- * 读取历史档案时把旧款号（A / B）迁到语义化标识，
+ * 读取旧档案时把旧款号（A / B）迁到语义化标识，
  * 保证升级后老数据仍能直接进流程。
  */
 export function migrateStyleIds(profile) {
@@ -157,26 +213,65 @@ export function migrateStyleIds(profile) {
 }
 
 /**
+ * 旧档案补齐：把后加的量体项、放量项、档位按当前模型填齐。
+ * 只补缺，不覆盖已有值和实测标记。
+ */
+export function ensureProfileItems(profile) {
+  profile.styleKey = profile.styleKey ?? DEFAULT_STYLE;
+  const sex = profile.meta?.sex ?? 'female';
+  if (!profile.tier) profile.tier = LENGTH_TIER_DEFAULT[sex] ?? '中长';
+
+  profile.ease = profile.ease ?? { values: {}, meta: {} };
+  if (!profile.ease.values) profile.ease.values = {};
+  if (!profile.ease.meta) profile.ease.meta = {};
+  const defaults = easeDefaults(profile.styleKey, sex);
+  for (const key of Object.keys(EASE_BASE)) {
+    if (profile.ease.values[key] === undefined) profile.ease.values[key] = defaults[key];
+  }
+
+  const ref = recommend(profile.meta, profile.tier);
+  profile.measurements = profile.measurements ?? {};
+  profile.reference = profile.reference ?? {};
+  for (const key of Object.keys(MEASURE_ITEMS)) {
+    if (!profile.measurements[key]) {
+      profile.measurements[key] = {
+        value: r1(ref[key]),
+        source: 'recommended',
+        confidence: r2(ref.meta.confidence),
+        locked: false,
+        updatedAt: now(),
+      };
+    }
+    if (profile.reference[key] === undefined) profile.reference[key] = r1(ref[key]);
+  }
+  return profile;
+}
+
+/**
  * 第 5 步：生成裁剪数据表。三列并排，派生量只读。
  */
-export function buildCutSheet({ profile, draft, ease, style, preset }) {
-  if (draft.style === 'mamianSkirt') return buildSkirtCutSheet({ profile, draft, ease, style, preset });
+export function buildCutSheet({ profile, draft, ease, style }) {
+  if (draft.style === 'mamianSkirt') return buildSkirtCutSheet({ profile, draft, ease, style });
   const m = profile.measurements;
   const d = draft.derived;
   return {
     style: 'mandarinJacket',
-    preset,
     builtAt: now(),
     measurementVersion: profile.measureVersion,
     easeValues: { ...ease },
     styleParams: { ...style },
     rows: [
       { part: '胸围', net: m.B.value, ease: ease.eB, finished: r1(m.B.value + ease.eB) },
-      { part: '下摆围', net: null, ease: `4×${ease.eH}`, finished: r1(d.hemWidth) },
+      { part: '腹围', net: m.A.value, ease: ease.eA, finished: r1(m.A.value + ease.eA) },
+      { part: '下摆围', net: null, ease: `4×${style.eH}`, finished: r1(d.hemWidth) },
       { part: '领围', net: m.N.value, ease: ease.eN, finished: r1(m.N.value + ease.eN) },
       { part: '肩宽', net: m.S.value, ease: ease.eS, finished: r1(m.S.value + ease.eS) },
+      { part: '袖笼围', net: m.AH.value, ease: ease.eAH, finished: r1(m.AH.value + ease.eAH) },
+      { part: '袖肥', net: m.UA.value, ease: ease.eUA, finished: r1(m.UA.value + ease.eUA) },
       { part: '袖口围', net: style.CF, ease: ease.eC, finished: r1(style.CF + ease.eC) },
-      { part: '衣长(肩线下量)', net: null, ease: '档位系数', finished: r1(style.L) },
+      { part: '衣长(肩线下量)', net: m.BL.value, ease: '—', finished: r1(m.BL.value) },
+      { part: '通袖长', net: m.SL.value, ease: '—', finished: r1(m.SL.value) },
+      { part: '领高', net: m.CH.value, ease: '—', finished: r1(m.CH.value) },
     ],
     derived: [
       { part: '腋点深', value: r1(d.yArm) },
@@ -185,7 +280,7 @@ export function buildCutSheet({ profile, draft, ease, style, preset }) {
       { part: '后领深', value: r1(d.dBN) },
       { part: '领口弧长', value: r1(d.arcTotal) },
       { part: '袖下缝长', value: r1(d.LsB) },
-      { part: '单侧撇摆', value: r1(d.hemB - d.wB) },
+      { part: '单侧撇摆', value: r1(style.eH) },
       { part: '后片半宽/前片半宽', value: `${r1(d.wBack)} / ${r1(d.wFront)}` },
     ],
     checks: draft.checks,
@@ -201,12 +296,11 @@ export function signSheet(profile, by = '裁缝') {
 }
 
 /** 马面裙裁剪数据表：腰围才有净/放量/成品三列，其余是款式定值 */
-function buildSkirtCutSheet({ profile, draft, ease, style, preset }) {
+function buildSkirtCutSheet({ profile, draft, ease, style }) {
   const m = profile.measurements;
   const d = draft.derived;
   return {
     style: 'mamianSkirt',
-    preset,
     builtAt: now(),
     measurementVersion: profile.measureVersion,
     easeValues: { ...ease },

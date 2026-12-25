@@ -2,8 +2,8 @@
  * 档案导出 / 导入（纯函数，不碰 DOM，便于单测）。
  * 文件格式带 kind 字段，导入时可识别单档案、全量备份、以及裸档案。
  */
-import { DEFAULT_STYLE, EASE_BASE, FABRIC_WIDTH, LENGTH_TIERS, LENGTH_TIER_DEFAULT } from '../engine/core/data.mjs';
-import { migrateStyleIds } from '../engine/core/profile.mjs';
+import { DEFAULT_STYLE, FABRIC_WIDTH, LENGTH_TIER_DEFAULT } from '../engine/core/data.mjs';
+import { ensureProfileItems, migrateStyleIds } from '../engine/core/profile.mjs';
 import { MANDARIN_JACKET_DEFAULTS } from '../engine/styles/mandarinJacket.mjs';
 import { MAMIAN_SKIRT_DEFAULTS } from '../engine/styles/mamianSkirt.mjs';
 
@@ -50,23 +50,19 @@ export function profilesFrom(data) {
 /** 补齐旧文件缺失的字段，使导入后能直接进流程 */
 export function ensureShape(profile) {
   const p = migrateStyleIds(structuredClone(profile));
-  if (!p.ease?.values) p.ease = { values: { ...EASE_BASE }, meta: {}, preset: null };
   if (!Array.isArray(p.snapshots)) p.snapshots = [];
   if (!Array.isArray(p.revisions)) p.revisions = [];
   if (!Number.isFinite(p.measureVersion)) p.measureVersion = 1;
   if (!p.styleKey) p.styleKey = DEFAULT_STYLE;
   const sex = p.meta?.sex ?? 'female';
   if (!p.tier) p.tier = LENGTH_TIER_DEFAULT[sex] ?? '中长';
-  const height = p.meta?.height ?? 158;
   if (!p.styleParams) p.styleParams = {};
-  if (!p.styleParams[DEFAULT_STYLE]) {
-    p.styleParams[DEFAULT_STYLE] = {
-      ...MANDARIN_JACKET_DEFAULTS,
-      L: Math.round(height * LENGTH_TIERS[p.tier] * 10) / 10,
-    };
-  }
-  if (!p.styleParams.mamianSkirt) {
-    p.styleParams.mamianSkirt = { ...MAMIAN_SKIRT_DEFAULTS, fabric: FABRIC_WIDTH };
+  p.styleParams[DEFAULT_STYLE] = { ...MANDARIN_JACKET_DEFAULTS, ...(p.styleParams[DEFAULT_STYLE] ?? {}) };
+  p.styleParams.mamianSkirt = { ...MAMIAN_SKIRT_DEFAULTS, fabric: FABRIC_WIDTH, ...(p.styleParams.mamianSkirt ?? {}) };
+  ensureProfileItems(p); // 补齐新增量体项、放量项
+  // 旧版裁剪数据表缺新款式参数（如单侧撇摆），按「需重新生成」处理
+  if (p.cutSheet && p.cutSheet.style === DEFAULT_STYLE && p.cutSheet.styleParams?.eH === undefined) {
+    p.cutSheet = null;
   }
   return p;
 }

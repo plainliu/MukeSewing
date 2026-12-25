@@ -1,18 +1,21 @@
 import { quadLength, round } from '../core/bezier.mjs';
-import { FABRIC_WIDTH, EASE_RANGE, EASE_BASE } from '../core/data.mjs';
+import { FABRIC_WIDTH, EASE_RANGE } from '../core/data.mjs';
 
-/** 立领对襟上衣（连袖）款式参数默认值（规格书 2.2）。款式私有数据，不进 core。 */
+/**
+ * 立领对襟上衣（连袖）款式参数默认值（规格书 2.2）。款式私有数据，不进 core。
+ * 衣长、通袖长、领高已移入量体表（BL / SL / CH），这里只剩真正属于款式的参数。
+ */
 export const MANDARIN_JACKET_DEFAULTS = {
-  L: 68, // 衣长（肩线下量）；未指定时取 身高 × 档位系数
-  TL: 150, // 通袖长（总）
   CF: 30, // 袖口围
   k: 3, // 袖窿深定数
-  hC: 4.5, // 立领高
   q: 0.8, // 立领起翘
   hS: 0, // 落肩量
   sA: 1.0, // 缝份
   d: 0, // 后片加放（放量分配）；见报告中的 d 敏感性说明
+  eH: 2.5, // 单侧撇摆（下摆每侧外撇量，下摆围度 +4eH）
 };
+
+const EH_RANGE = [0, 10]; // 单侧撇摆允许范围
 
 const SOLVE_MIN = 0.4;
 const SOLVE_MAX = 3.2;
@@ -60,12 +63,12 @@ export function solveCollar(N_t) {
 
 /**
  * 立领对襟上衣（连袖）。实现规格书第 4 章与第 6 章。
- * 输入 measure（尺寸表）、ease（放量表）、style（款式参数）。
+ * 输入 measure（尺寸表，衣长/通袖长/领高在此）、ease（放量表）、style（款式参数）。
  */
 export function draftMandarinJacket({ measure, ease, style }) {
-  const { B, N, S } = measure;
-  const { eB, eN, eS, eC, eH } = ease;
-  const { L, TL, CF, k, hC, q, hS, sA, d } = style;
+  const { B, N, S, BL: L, SL: TL, CH: hC } = measure;
+  const { eB, eN, eS, eC } = ease;
+  const { CF, k, q, hS, sA, d, eH } = style;
 
   const N_t = N + eN;
   const S_t = S + eS;
@@ -227,10 +230,15 @@ export function draftMandarinJacket({ measure, ease, style }) {
     return v !== undefined && (v < min || v > max);
   });
   assert('CA10', '放量在允许范围', rangeFails.length === 0, rangeFails.map(([k]) => k).join(',') || '全部合规');
-  push('CA11', '放量偏离预设', EASE_BASE.eB, eB, 8, 'warn');
   assert('CA12', '肩宽放量不超上限', Math.abs(eS) <= 3, `eS ${eS}`);
   push('CA13', '前后袖口差 ≤ 1.5', cHalf, Number.isFinite(yCF) ? yCF : 0, 1.5);
   push('CA14', '下摆围度闭合', B + eB + 4 * eH, 2 * (hemB + hemF), 0.2);
+  assert(
+    'CA15',
+    '单侧撇摆在范围',
+    eH >= EH_RANGE[0] && eH <= EH_RANGE[1],
+    `eH ${eH} ∈ ${EH_RANGE[0]}~${EH_RANGE[1]}`
+  );
 
   const hasError = checks.some((c) => c.severity === 'error' && !c.pass);
 
