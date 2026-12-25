@@ -1,9 +1,19 @@
 /**
- * B 款：马面裙（两片裙，死褶）。实现规格书第 5 章与 6.3。
+ * 马面裙（两片裙，死褶）。实现规格书第 5 章与 6.3。
  * 结构：单片 = 褶区 + 门 + 褶区，门居中；两片在左右侧重叠 ov，无侧缝。
  */
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
+
+/** 马面裙款式参数默认值（规格书 2.2）。款式私有数据，不进 core。 */
+export const MAMIAN_SKIRT_DEFAULTS = {
+  L: 82, // 裙长
+  pw: 24, // 裙门宽（腰口处）
+  n: 18, // 单侧褶区褶数
+  r: 2, // 褶深比（褶深 ÷ 可见褶宽）
+  hW: 6, // 腰头高（成品，裁片为 2×）
+  sA: 1.0, // 缝份
+};
 
 function check(checks, key, name, expect, actual, tol, severity = 'error') {
   checks.push({
@@ -134,7 +144,7 @@ function waistbandPiece({ wP, hW, ov }) {
   };
 }
 
-export function draftSkirtB({ measure, ease, style, fabric = 144, sA = 1 }) {
+export function draftMamianSkirt({ measure, ease, style, fabric = 144, sA = 1 }) {
   const W = measure.W;
   const { L, pw, n, r, hW } = style;
   const { eW, ov } = ease;
@@ -202,7 +212,7 @@ export function draftSkirtB({ measure, ease, style, fabric = 144, sA = 1 }) {
   const ok = checks.every((c) => c.severity !== 'error' || c.pass);
 
   return {
-    style: 'B',
+    style: 'mamianSkirt',
     ok,
     checks,
     derived: {

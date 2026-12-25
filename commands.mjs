@@ -12,11 +12,11 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { COAT_A_DEFAULTS, FABRIC_WIDTH, LENGTH_TIERS, LENGTH_TIER_DEFAULT, SKIRT_B_DEFAULTS } from './engine/data.mjs';
-import { draftCoatA, solveCollar } from './engine/coatA.mjs';
-import { draftSkirtB } from './engine/skirtB.mjs';
-import { renderSheet } from './engine/svg.mjs';
-import * as store from './engine/store.mjs';
+import { DEFAULT_STYLE, FABRIC_WIDTH, LEGACY_STYLE_IDS, LENGTH_TIERS, LENGTH_TIER_DEFAULT, STYLES } from './engine/core/data.mjs';
+import { draftMandarinJacket, solveCollar, MANDARIN_JACKET_DEFAULTS } from './engine/styles/mandarinJacket.mjs';
+import { draftMamianSkirt, MAMIAN_SKIRT_DEFAULTS } from './engine/styles/mamianSkirt.mjs';
+import { renderSheet } from './engine/core/svg.mjs';
+import * as store from './engine/core/store.mjs';
 import {
   createProfile,
   refreshReference,
@@ -27,8 +27,8 @@ import {
   buildCutSheet,
   signSheet,
   MEASURE_LABELS,
-} from './engine/profile.mjs';
-import { gateDraft, gateFinal, printGate } from './engine/gates.mjs';
+} from './engine/core/profile.mjs';
+import { gateDraft, gateFinal, printGate } from './engine/core/gates.mjs';
 
 const parse = (args) => {
   const opts = { items: [] };
@@ -62,36 +62,36 @@ function makeStyle(profile, ease, opts) {
   if (ratio === undefined) throw new Error(`未知衣长档位：${tier}`);
   let L;
   if (opts['back-length'] !== undefined) L = num(opts['back-length'], 0) + collar.dBN;
-  else if (opts.length !== undefined) L = num(opts.length, COAT_A_DEFAULTS.L);
+  else if (opts.length !== undefined) L = num(opts.length, MANDARIN_JACKET_DEFAULTS.L);
   else L = profile.meta.height * ratio;
   return {
-    ...COAT_A_DEFAULTS,
+    ...MANDARIN_JACKET_DEFAULTS,
     L,
-    TL: num(opts.sleeve, COAT_A_DEFAULTS.TL),
-    CF: num(opts.cuff, COAT_A_DEFAULTS.CF),
-    d: num(opts.d, COAT_A_DEFAULTS.d),
+    TL: num(opts.sleeve, MANDARIN_JACKET_DEFAULTS.TL),
+    CF: num(opts.cuff, MANDARIN_JACKET_DEFAULTS.CF),
+    d: num(opts.d, MANDARIN_JACKET_DEFAULTS.d),
   };
 }
 
 function makeSkirtStyle(opts) {
   return {
-    ...SKIRT_B_DEFAULTS,
-    L: num(opts.length, SKIRT_B_DEFAULTS.L),
-    pw: num(opts.pw, SKIRT_B_DEFAULTS.pw),
-    n: num(opts.n, SKIRT_B_DEFAULTS.n),
-    r: num(opts.r, SKIRT_B_DEFAULTS.r),
-    hW: num(opts.hw, SKIRT_B_DEFAULTS.hW),
-    sA: num(opts.sa, SKIRT_B_DEFAULTS.sA),
+    ...MAMIAN_SKIRT_DEFAULTS,
+    L: num(opts.length, MAMIAN_SKIRT_DEFAULTS.L),
+    pw: num(opts.pw, MAMIAN_SKIRT_DEFAULTS.pw),
+    n: num(opts.n, MAMIAN_SKIRT_DEFAULTS.n),
+    r: num(opts.r, MAMIAN_SKIRT_DEFAULTS.r),
+    hW: num(opts.hw, MAMIAN_SKIRT_DEFAULTS.hW),
+    sA: num(opts.sa, MAMIAN_SKIRT_DEFAULTS.sA),
     fabric: num(opts.fabric, FABRIC_WIDTH),
   };
 }
 
 function draftOf(profile, styleKey, ease, style) {
   const measure = measureOf(profile);
-  if (styleKey === 'B') {
-    return draftSkirtB({ measure, ease, style, fabric: style.fabric, sA: style.sA });
+  if (styleKey === 'mamianSkirt') {
+    return draftMamianSkirt({ measure, ease, style, fabric: style.fabric, sA: style.sA });
   }
-  return draftCoatA({ measure, ease, style });
+  return draftMandarinJacket({ measure, ease, style });
 }
 
 function printProfile(profile) {
@@ -171,7 +171,7 @@ async function run(cmd, args) {
       printSheet(profile.cutSheet);
       if (stale) console.log(`\n  ! 裁剪数据表已过期（量体表 v${profile.measureVersion}），需重新 build`);
     }
-    printGate(gateDraft(profile, profile.cutSheet?.style ?? 'A'), '制版闸门');
+    printGate(gateDraft(profile, profile.cutSheet?.style ?? DEFAULT_STYLE), '制版闸门');
     return 0;
   }
 
@@ -217,8 +217,8 @@ async function run(cmd, args) {
 
   if (cmd === 'build') {
     const ease = profile.ease.values;
-    const styleKey = (opts.style ?? 'A').toUpperCase();
-    const style = styleKey === 'B' ? makeSkirtStyle(opts) : makeStyle(profile, ease, opts);
+    const styleKey = LEGACY_STYLE_IDS[(opts.style ?? '').toUpperCase()] ?? opts.style ?? DEFAULT_STYLE;
+    const style = styleKey === 'mamianSkirt' ? makeSkirtStyle(opts) : makeStyle(profile, ease, opts);
     const draft = draftOf(profile, styleKey, ease, style);
     profile.cutSheet = buildCutSheet({ profile, draft, ease, style, preset: profile.ease.preset ?? '自定义' });
     store.save(profile);
@@ -236,7 +236,7 @@ async function run(cmd, args) {
   }
 
   if (cmd === 'draft') {
-    const styleKey = profile.cutSheet?.style ?? 'A';
+    const styleKey = profile.cutSheet?.style ?? DEFAULT_STYLE;
     const gate = gateDraft(profile, styleKey);
     if (!printGate(gate, '制版闸门')) return 1;
     if (gate.warnings.length) console.log('  → 出图将标记「待实测」');
@@ -252,7 +252,7 @@ async function run(cmd, args) {
     const slug = `${styleKey}-${profile.personId}-v${sheet.measurementVersion}`;
     const svgPath = path.join(outDir, `${slug}.svg`);
     const watermark = gate.warnings.length ? '（含未实测项，待实测）' : '';
-    const styleName = styleKey === 'B' ? '马面裙（两片裙·死褶）' : '立领对襟上衣（连袖）';
+    const styleName = STYLES[styleKey]?.label ?? STYLES[DEFAULT_STYLE].label;
     fs.writeFileSync(
       svgPath,
       renderSheet({

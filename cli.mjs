@@ -6,10 +6,10 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { COAT_A_DEFAULTS, EASE_BASE, EASE_PRESETS, LENGTH_TIERS, LENGTH_TIER_DEFAULT } from './engine/data.mjs';
-import { recommend } from './engine/measure.mjs';
-import { draftCoatA, solveCollar } from './engine/coatA.mjs';
-import { renderSheet } from './engine/svg.mjs';
+import { EASE_BASE, EASE_PRESETS, LENGTH_TIERS, LENGTH_TIER_DEFAULT } from './engine/core/data.mjs';
+import { recommend } from './engine/core/measure.mjs';
+import { draftMandarinJacket, solveCollar, MANDARIN_JACKET_DEFAULTS } from './engine/styles/mandarinJacket.mjs';
+import { renderSheet } from './engine/core/svg.mjs';
 
 // 三张表 + 闸门模式（带子命令）；无子命令时走下面的即时制版模式
 const COMMANDS = new Set(['init', 'show', 'set', 'refresh', 'ease', 'resolve', 'build', 'sign', 'draft']);
@@ -59,7 +59,7 @@ if (opts['back-length'] !== undefined) {
   L = num(opts['back-length'], 0) + collarRef.dBN;
   lengthBasis = `后中长 ${opts['back-length']} + 后领深 ${collarRef.dBN.toFixed(1)}（档位 ${tier} 未使用）`;
 } else if (opts.length !== undefined) {
-  L = num(opts.length, COAT_A_DEFAULTS.L);
+  L = num(opts.length, MANDARIN_JACKET_DEFAULTS.L);
   lengthBasis = `手填肩线下量（档位 ${tier} 未使用）`;
 } else {
   L = body.height * ratio;
@@ -70,14 +70,14 @@ if (opts['back-length'] !== undefined) {
 }
 
 const style = {
-  ...COAT_A_DEFAULTS,
+  ...MANDARIN_JACKET_DEFAULTS,
   L,
-  TL: num(opts.sleeve, COAT_A_DEFAULTS.TL),
-  CF: num(opts.cuff, COAT_A_DEFAULTS.CF),
-  d: num(opts.d, COAT_A_DEFAULTS.d),
+  TL: num(opts.sleeve, MANDARIN_JACKET_DEFAULTS.TL),
+  CF: num(opts.cuff, MANDARIN_JACKET_DEFAULTS.CF),
+  d: num(opts.d, MANDARIN_JACKET_DEFAULTS.d),
 };
 
-const result = draftCoatA({ measure, ease, style });
+const result = draftMandarinJacket({ measure, ease, style });
 
 console.log('');
 console.log(`立领对襟上衣 · 一人一版  |  ${body.sex} ${body.height}cm ${body.weight}kg ${body.size}码`);
@@ -118,7 +118,7 @@ for (const c of result.checks) {
 }
 
 // d 敏感性：后片加放会破坏连袖"袖下缝等长"约束
-const alt = draftCoatA({ measure, ease, style: { ...style, d: 0.5 } });
+const alt = draftMandarinJacket({ measure, ease, style: { ...style, d: 0.5 } });
 const dDiff = Math.abs(alt.derived.cHalf - alt.derived.yCF);
 console.log(`\n[5] 附注：后片加放 d 的敏感性`);
 console.log(
@@ -129,7 +129,7 @@ console.log('  结论：连袖版中 d 与「袖下缝等长」约束冲突，v0
 
 const outDir = path.resolve('output');
 fs.mkdirSync(outDir, { recursive: true });
-const slug = `coatA-${body.height}-${body.weight}-${body.size}`;
+const slug = `mandarinJacket-${body.height}-${body.weight}-${body.size}`;
 const svgPath = path.join(outDir, `${slug}.svg`);
 const jsonPath = path.join(outDir, `${slug}.json`);
 
@@ -145,7 +145,7 @@ if (!result.ok) {
 }
 
 const report = {
-  style: 'A',
+  style: 'mandarinJacket',
   input: { body, ease, preset: presetName, lengthTier: tier, lengthRatio: ratio, style },
   measure: {
     B: +measure.B.toFixed(1),

@@ -2,14 +2,10 @@
  * 档案导出 / 导入（纯函数，不碰 DOM，便于单测）。
  * 文件格式带 kind 字段，导入时可识别单档案、全量备份、以及裸档案。
  */
-import {
-  COAT_A_DEFAULTS,
-  EASE_BASE,
-  FABRIC_WIDTH,
-  LENGTH_TIERS,
-  LENGTH_TIER_DEFAULT,
-  SKIRT_B_DEFAULTS,
-} from '../engine/data.mjs';
+import { DEFAULT_STYLE, EASE_BASE, FABRIC_WIDTH, LENGTH_TIERS, LENGTH_TIER_DEFAULT } from '../engine/core/data.mjs';
+import { migrateStyleIds } from '../engine/core/profile.mjs';
+import { MANDARIN_JACKET_DEFAULTS } from '../engine/styles/mandarinJacket.mjs';
+import { MAMIAN_SKIRT_DEFAULTS } from '../engine/styles/mamianSkirt.mjs';
 
 export const FILE_FORMAT = { app: 'MukeSewing', spec: 'v0.1' };
 
@@ -53,25 +49,24 @@ export function profilesFrom(data) {
 
 /** 补齐旧文件缺失的字段，使导入后能直接进流程 */
 export function ensureShape(profile) {
-  const p = structuredClone(profile);
+  const p = migrateStyleIds(structuredClone(profile));
   if (!p.ease?.values) p.ease = { values: { ...EASE_BASE }, meta: {}, preset: null };
   if (!Array.isArray(p.snapshots)) p.snapshots = [];
   if (!Array.isArray(p.revisions)) p.revisions = [];
   if (!Number.isFinite(p.measureVersion)) p.measureVersion = 1;
-  if (!p.styleKey) p.styleKey = 'A';
+  if (!p.styleKey) p.styleKey = DEFAULT_STYLE;
   const sex = p.meta?.sex ?? 'female';
   if (!p.tier) p.tier = LENGTH_TIER_DEFAULT[sex] ?? '中长';
-  if (!p.styleParams) {
-    const height = p.meta?.height ?? 158;
-    p.styleParams = {
-      A: { ...COAT_A_DEFAULTS, L: Math.round(height * LENGTH_TIERS[p.tier] * 10) / 10 },
-      B: { ...SKIRT_B_DEFAULTS, fabric: FABRIC_WIDTH },
+  const height = p.meta?.height ?? 158;
+  if (!p.styleParams) p.styleParams = {};
+  if (!p.styleParams[DEFAULT_STYLE]) {
+    p.styleParams[DEFAULT_STYLE] = {
+      ...MANDARIN_JACKET_DEFAULTS,
+      L: Math.round(height * LENGTH_TIERS[p.tier] * 10) / 10,
     };
   }
-  if (!p.styleParams.B) p.styleParams.B = { ...SKIRT_B_DEFAULTS, fabric: FABRIC_WIDTH };
-  if (!p.styleParams.A) {
-    const height = p.meta?.height ?? 158;
-    p.styleParams.A = { ...COAT_A_DEFAULTS, L: Math.round(height * LENGTH_TIERS[p.tier] * 10) / 10 };
+  if (!p.styleParams.mamianSkirt) {
+    p.styleParams.mamianSkirt = { ...MAMIAN_SKIRT_DEFAULTS, fabric: FABRIC_WIDTH };
   }
   return p;
 }

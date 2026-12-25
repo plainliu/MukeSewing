@@ -1,11 +1,8 @@
 import { recommend } from './measure.mjs';
-import { EASE_BASE, EASE_PRESETS } from './data.mjs';
+import { EASE_BASE, EASE_PRESETS, LEGACY_STYLE_IDS } from './data.mjs';
 
 /** 量体项标签 */
 export const MEASURE_LABELS = { B: '净胸围', W: '净腰围', N: '净领围', S: '总肩宽' };
-
-/** 各款式参与计算的必需项 */
-export const REQUIRED = { A: ['B', 'N', 'S'], B: ['W'] };
 
 const now = () => new Date().toISOString();
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -140,14 +137,34 @@ export function resolveEase(profile, part, finished, style) {
 }
 
 /**
+ * 读取历史档案时把旧款号（A / B）迁到语义化标识，
+ * 保证升级后老数据仍能直接进流程。
+ */
+export function migrateStyleIds(profile) {
+  if (LEGACY_STYLE_IDS[profile.styleKey]) profile.styleKey = LEGACY_STYLE_IDS[profile.styleKey];
+  if (profile.styleParams) {
+    for (const [oldId, newId] of Object.entries(LEGACY_STYLE_IDS)) {
+      if (profile.styleParams[oldId] && !profile.styleParams[newId]) {
+        profile.styleParams[newId] = profile.styleParams[oldId];
+        delete profile.styleParams[oldId];
+      }
+    }
+  }
+  if (profile.cutSheet && LEGACY_STYLE_IDS[profile.cutSheet.style]) {
+    profile.cutSheet.style = LEGACY_STYLE_IDS[profile.cutSheet.style];
+  }
+  return profile;
+}
+
+/**
  * 第 5 步：生成裁剪数据表。三列并排，派生量只读。
  */
 export function buildCutSheet({ profile, draft, ease, style, preset }) {
-  if (draft.style === 'B') return buildSkirtCutSheet({ profile, draft, ease, style, preset });
+  if (draft.style === 'mamianSkirt') return buildSkirtCutSheet({ profile, draft, ease, style, preset });
   const m = profile.measurements;
   const d = draft.derived;
   return {
-    style: 'A',
+    style: 'mandarinJacket',
     preset,
     builtAt: now(),
     measurementVersion: profile.measureVersion,
@@ -183,12 +200,12 @@ export function signSheet(profile, by = '裁缝') {
   return profile;
 }
 
-/** B 款裁剪数据表：腰围才有净/放量/成品三列，其余是款式定值 */
+/** 马面裙裁剪数据表：腰围才有净/放量/成品三列，其余是款式定值 */
 function buildSkirtCutSheet({ profile, draft, ease, style, preset }) {
   const m = profile.measurements;
   const d = draft.derived;
   return {
-    style: 'B',
+    style: 'mamianSkirt',
     preset,
     builtAt: now(),
     measurementVersion: profile.measureVersion,

@@ -56,28 +56,25 @@ export const LENGTH_TIER_DEFAULT = {
   male: '中长',
 };
 
-/** A 款（立领对襟上衣）款式参数默认值（规格书 2.2） */
-export const COAT_A_DEFAULTS = {
-  L: 68, // 衣长（肩线下量）；默认取 身高×LENGTH_RATIO，可用 --length / --back-length 覆盖
-  TL: 150, // 通袖长（总）
-  CF: 30, // 袖口围
-  k: 3, // 袖窿深定数
-  hC: 4.5, // 立领高
-  q: 0.8, // 立领起翘
-  hS: 0, // 落肩量
-  sA: 1.0, // 缝份
-  d: 0, // 后片加放（放量分配）；见报告中的 d 敏感性说明
-};
-
 /** 布幅（cm），用于布幅可行性校验 */
 export const FABRIC_WIDTH = 144;
 
-/** B 款（马面裙）款式参数默认值（规格书 2.2） */
-export const SKIRT_B_DEFAULTS = {
-  L: 82, // 裙长
-  pw: 24, // 裙门宽（腰口处）
-  n: 18, // 单侧褶区褶数
-  r: 2, // 褶深比（褶深 ÷ 可见褶宽）
-  hW: 6, // 腰头高（成品，裁片为 2×）
-  sA: 1.0, // 缝份
+/**
+ * 款式登记表。core 只登记「有哪些款式、各自必测哪些部位」，
+ * 具体公式与默认参数在 engine/styles/<标识>.mjs。
+ */
+export const STYLES = {
+  mandarinJacket: {
+    label: '立领对襟上衣（连袖）',
+    required: ['B', 'N', 'S'], // 净胸围 / 净领围 / 总肩宽
+  },
+  mamianSkirt: {
+    label: '马面裙（两片裙·死褶）',
+    required: ['W'], // 净腰围
+  },
 };
+
+export const DEFAULT_STYLE = 'mandarinJacket';
+
+/** 旧档案里的 A / B 款号 → 语义化标识，用于读取历史数据 */
+export const LEGACY_STYLE_IDS = { A: 'mandarinJacket', B: 'mamianSkirt' };

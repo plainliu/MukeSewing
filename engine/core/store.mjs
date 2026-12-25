@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { migrateStyleIds } from './profile.mjs';
 
 const DIR = path.resolve('profiles');
 
@@ -13,5 +14,5 @@ export function save(profile) {
 export function load(id) {
   const file = path.join(DIR, `${id}.json`);
   if (!fs.existsSync(file)) throw new Error(`找不到人档案：${file}，先执行 init`);
-  return JSON.parse(fs.readFileSync(file, 'utf8'));
+  return migrateStyleIds(JSON.parse(fs.readFileSync(file, 'utf8')));
 }

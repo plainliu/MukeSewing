@@ -1,5 +1,18 @@
-import { quadLength, round } from './bezier.mjs';
-import { FABRIC_WIDTH, EASE_RANGE, EASE_BASE } from './data.mjs';
+import { quadLength, round } from '../core/bezier.mjs';
+import { FABRIC_WIDTH, EASE_RANGE, EASE_BASE } from '../core/data.mjs';
+
+/** 立领对襟上衣（连袖）款式参数默认值（规格书 2.2）。款式私有数据，不进 core。 */
+export const MANDARIN_JACKET_DEFAULTS = {
+  L: 68, // 衣长（肩线下量）；未指定时取 身高 × 档位系数
+  TL: 150, // 通袖长（总）
+  CF: 30, // 袖口围
+  k: 3, // 袖窿深定数
+  hC: 4.5, // 立领高
+  q: 0.8, // 立领起翘
+  hS: 0, // 落肩量
+  sA: 1.0, // 缝份
+  d: 0, // 后片加放（放量分配）；见报告中的 d 敏感性说明
+};
 
 const SOLVE_MIN = 0.4;
 const SOLVE_MAX = 3.2;
@@ -46,10 +59,10 @@ export function solveCollar(N_t) {
 }
 
 /**
- * A 款：立领对襟上衣（连袖）。实现规格书第 4 章与第 6 章。
+ * 立领对襟上衣（连袖）。实现规格书第 4 章与第 6 章。
  * 输入 measure（尺寸表）、ease（放量表）、style（款式参数）。
  */
-export function draftCoatA({ measure, ease, style }) {
+export function draftMandarinJacket({ measure, ease, style }) {
   const { B, N, S } = measure;
   const { eB, eN, eS, eC, eH } = ease;
   const { L, TL, CF, k, hC, q, hS, sA, d } = style;

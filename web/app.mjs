@@ -12,22 +12,23 @@ import {
   buildCutSheet,
   signSheet,
   MEASURE_LABELS,
-} from '../engine/profile.mjs';
-import { gateDraft, gateFinal } from '../engine/gates.mjs';
-import { draftCoatA } from '../engine/coatA.mjs';
-import { draftSkirtB } from '../engine/skirtB.mjs';
-import { renderSheet } from '../engine/svg.mjs';
+  migrateStyleIds,
+} from '../engine/core/profile.mjs';
+import { gateDraft, gateFinal } from '../engine/core/gates.mjs';
+import { draftMandarinJacket, MANDARIN_JACKET_DEFAULTS } from '../engine/styles/mandarinJacket.mjs';
+import { draftMamianSkirt, MAMIAN_SKIRT_DEFAULTS } from '../engine/styles/mamianSkirt.mjs';
+import { renderSheet } from '../engine/core/svg.mjs';
 import { profilesFrom, mergeProfiles, copyAsNewOrder, wrapProfile, wrapBackup } from './importer.mjs';
 import {
-  COAT_A_DEFAULTS,
+  DEFAULT_STYLE,
   EASE_BASE,
   EASE_PRESETS,
   EASE_RANGE,
   FABRIC_WIDTH,
   LENGTH_TIERS,
   LENGTH_TIER_DEFAULT,
-  SKIRT_B_DEFAULTS,
-} from '../engine/data.mjs';
+  STYLES,
+} from '../engine/core/data.mjs';
 
 const STORE = 'mukesewing.v1';
 const EASE_LABELS = {
@@ -52,11 +53,15 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const nowIso = () => new Date().toISOString().replace('T', ' ').slice(0, 16);
 
 function loadDb() {
+  let stored;
   try {
-    return JSON.parse(localStorage.getItem(STORE) ?? '{"ids":[],"data":{}}');
+    stored = JSON.parse(localStorage.getItem(STORE) ?? '{"ids":[],"data":{}}');
   } catch {
     return { ids: [], data: {} };
   }
+  // 浏览器里可能存着旧档案（款号 A / B、styleParams 键为 'A' / 'B'），读入时统一迁移
+  for (const p of Object.values(stored.data ?? {})) migrateStyleIds(p);
+  return stored;
 }
 function saveDb() {
   try {
@@ -116,11 +121,14 @@ function newProfile(meta) {
   const id = 'p' + String(db.ids.length + 1).padStart(4, '0');
   const p = createProfile({ id, body: meta });
   const tier = LENGTH_TIER_DEFAULT[meta.sex] ?? '中长';
-  p.styleKey = 'A';
+  p.styleKey = DEFAULT_STYLE;
   p.tier = tier;
   p.styleParams = {
-    A: { ...COAT_A_DEFAULTS, L: Math.round(meta.height * LENGTH_TIERS[tier] * 10) / 10 },
-    B: { ...SKIRT_B_DEFAULTS, fabric: FABRIC_WIDTH },
+    [DEFAULT_STYLE]: {
+      ...MANDARIN_JACKET_DEFAULTS,
+      L: Math.round(meta.height * LENGTH_TIERS[tier] * 10) / 10,
+    },
+    mamianSkirt: { ...MAMIAN_SKIRT_DEFAULTS, fabric: FABRIC_WIDTH },
   };
   db.ids.push(id);
   db.data[id] = p;
@@ -144,15 +152,18 @@ function applyMeta(p, field, raw, silent = false) {
     p.meta.bmi = Math.round((p.meta.weight / (p.meta.height / 100) ** 2) * 100) / 100;
     refreshReference(p); // 已实测/已锁定的项不动
     if (!p.lengthManual) {
-      p.styleParams.A.L = Math.round(p.meta.height * LENGTH_TIERS[tierOf(p)] * 10) / 10;
+      p.styleParams[DEFAULT_STYLE].L = Math.round(p.meta.height * LENGTH_TIERS[tierOf(p)] * 10) / 10;
     }
   }
   return true;
 }
 
-function makeDraft(p, styleKey, ease, style) {  const measure = measureOf(p);
-  if (styleKey === 'B') return draftSkirtB({ measure, ease, style, fabric: style.fabric, sA: style.sA });
-  return draftCoatA({ measure, ease, style });
+function makeDraft(p, styleKey, ease, style) {
+  const measure = measureOf(p);
+  if (styleKey === 'mamianSkirt') {
+    return draftMamianSkirt({ measure, ease, style, fabric: style.fabric, sA: style.sA });
+  }
+  return draftMandarinJacket({ measure, ease, style });
 }
 
 function buildCurrent() {
@@ -173,7 +184,7 @@ function draftCurrent() {
   if (!gate.ok) return render();
   const sheet = p.cutSheet;
   const draft = makeDraft(p, sheet.style, sheet.easeValues, sheet.styleParams);
-  const styleName = sheet.style === 'B' ? '马面裙（两片裙·死褶）' : '立领对襟上衣（连袖）';
+  const styleName = STYLES[sheet.style]?.label ?? STYLES[DEFAULT_STYLE].label;
   const who = [p.meta.name, p.personId].filter(Boolean).join(' · ');
   const svg = renderSheet({
     pieces: draft.pieces,
@@ -367,15 +378,12 @@ function step3(p) {
 function step4(p) {
   const key = p.styleKey;
   const sp = p.styleParams[key];
-  const styleChips = [
-    ['A', '立领对襟上衣（连袖）'],
-    ['B', '马面裙'],
-  ]
-    .map(([k, label]) => `<span class="chip ${key === k ? 'on' : ''}" data-style-key="${k}">${label}</span>`)
+  const styleChips = Object.entries(STYLES)
+    .map(([k, s]) => `<span class="chip ${key === k ? 'on' : ''}" data-style-key="${k}">${s.label}</span>`)
     .join('');
 
   const fields =
-    key === 'A'
+    key === DEFAULT_STYLE
       ? [
           ['tier', '衣长档位', 'select', LENGTH_TIERS],
           ['L', '衣长（肩线下量）', 'number', null],
@@ -447,7 +455,7 @@ function sheetHtml(p) {
       <td>${c.pass ? '<span class="pass">✓</span>' : '<span class="fail">✗</span>'}</td></tr>`
     )
     .join('');
-  const part = s.style === 'B' ? '腰围' : '胸围';
+  const part = s.style === 'mamianSkirt' ? '腰围' : '胸围';
   const row = s.rows.find((r) => r.part === part);
   return `
   <div style="margin-top:14px">
@@ -635,7 +643,7 @@ document.addEventListener('change', (e) => {
   }
   if (t.dataset.tier !== undefined) {
     p.tier = t.value;
-    p.styleParams.A.L = Math.round(p.meta.height * LENGTH_TIERS[t.value] * 10) / 10;
+    p.styleParams[DEFAULT_STYLE].L = Math.round(p.meta.height * LENGTH_TIERS[t.value] * 10) / 10;
     saveDb();
     render();
     return;

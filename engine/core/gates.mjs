@@ -1,15 +1,17 @@
-import { MEASURE_LABELS, REQUIRED } from './profile.mjs';
+import { MEASURE_LABELS } from './profile.mjs';
+import { DEFAULT_STYLE, STYLES } from './data.mjs';
 
 /**
  * 阶段闸门（规格书 7.2）。返回 { ok, blocking[], warnings[] }。
  * blocking 非空即不允许进入下一步；warnings 允许通过但必须显式呈现。
  */
-export function gateDraft(profile, styleKey = 'A') {
+export function gateDraft(profile, styleKey = DEFAULT_STYLE) {
   const blocking = [];
   const warnings = [];
+  const spec = STYLES[styleKey] ?? STYLES[DEFAULT_STYLE];
 
   // R2：必需量体项必须存在；推荐值可出图但要打标
-  for (const key of REQUIRED[styleKey]) {
+  for (const key of spec.required) {
     const item = profile.measurements[key];
     if (!item || item.value === null || item.value === undefined) {
       blocking.push(`必需量体项缺失：${MEASURE_LABELS[key]}（${key}）`);

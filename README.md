@@ -35,7 +35,7 @@ node cli.mjs --height 155 --weight 50 --size S --preset 常规 --eH 8
 node cli.mjs init    --id p155 --sex female --height 155 --weight 50 --size S
 node cli.mjs set     --id p155 --item B=86 --item N=33.5
 node cli.mjs ease    --id p155 --preset 常规 --item eB=18
-node cli.mjs build   --id p155 --style B --r 8
+node cli.mjs build   --id p155 --style mamianSkirt --r 8
 node cli.mjs sign    --id p155
 node cli.mjs draft   --id p155
 node cli.mjs show    --id p155
@@ -49,16 +49,18 @@ node cli.mjs show    --id p155
 
 ```text
 docs/pattern-spec-v0.1.md   版型规格书（唯一的规则来源）
-engine/                     引擎，纯函数，可在 Node 与浏览器中运行
-  data.mjs                    码表、放量预设、款式默认值（全是数据，可替换）
-  measure.mjs                 推荐值推算：码表锚定 + 身高缩放 + BMI 修正
-  bezier.mjs                  曲线弧长
-  coatA.mjs                   A 款：领口反解、袖下缝求解、14 项校验
-  skirtB.mjs                  B 款：褶量、拼接方案、6 项校验
-  profile.mjs                 三张表的数据结构与变更规则（R1 / R3）
-  gates.mjs                   制版闸门与定版闸门
-  svg.mjs                     1 单位 = 1cm 出图
-  store.mjs                   人档案落盘（仅 Node 端）
+engine/
+  core/                     基础引擎：与款式无关的部分
+    data.mjs                    码表、放量预设与范围、衣长档位、布幅
+    measure.mjs                 推荐值推算：码表锚定 + 身高缩放 + BMI 修正
+    bezier.mjs                  曲线弧长
+    profile.mjs                 三张表的数据结构与变更规则（R1 / R3）
+    gates.mjs                   制版闸门与定版闸门
+    svg.mjs                     1 单位 = 1cm 出图
+    store.mjs                   人档案落盘（仅 Node 端）
+  styles/                   款式：每个款式一个文件，自带默认参数
+    mandarinJacket.mjs          立领对襟上衣（连袖）：领口反解、袖下缝求解、14 项校验
+    mamianSkirt.mjs             马面裙：褶量、拼接方案、6 项校验
 web/                        网页界面
   index.html / style.css / app.mjs
   importer.mjs                档案导出/导入/复制订单（纯函数，可单测）
@@ -102,8 +104,8 @@ server.mjs                  零依赖静态服务器
 
 每条校验输出 `{ key, severity, expect, actual, tol, pass }`。`error` 级失败即不出图。
 
-- A 款：CA1–CA14（领口弧长闭合、衣身围度闭合、前后侧缝/袖下缝等长、袖口几何、布幅可行、下摆围度闭合等）
-- B 款：CB1–CB6（腰口围度闭合、褶量整除、超布幅必有拼接、每片不超布幅等）
+- 立领对襟上衣：CA1–CA14（领口弧长闭合、衣身围度闭合、前后侧缝/袖下缝等长、袖口几何、布幅可行、下摆围度闭合等）
+- 马面裙：CB1–CB6（腰口围度闭合、褶量整除、超布幅必有拼接、每片不超布幅等）
 - 通用：C1 坐标非负
 
 ## 已知限制
@@ -121,6 +123,6 @@ server.mjs                  零依赖静态服务器
 
 ## 开发约定
 
-- 新增款式：在 `engine/` 加一个 `xxx.mjs`，导出 `draftXxx({ measure, ease, style })` → `{ style, ok, checks, derived, pieces }`；数据默认值放 `data.mjs`；界面上加一个款式 chip。不要在界面层写公式。
-- 修改系数：只改 `data.mjs` 或规格书，不改公式代码。
+- 新增款式：在 `engine/styles/` 加一个 `xxx.mjs`，导出 `draftXxx({ measure, ease, style })` → `{ style, ok, checks, derived, pieces }` 与 `XXX_DEFAULTS`；界面上加一个款式 chip。**不要在 `core/` 和界面层写款式逻辑。**
+- 修改系数：通用系数改 `engine/core/data.mjs`，款式系数改对应 `engine/styles/xxx.mjs`，都不改公式代码。
 - 单位统一 cm，坐标原点在后中与肩线交点，`y` 向下。
