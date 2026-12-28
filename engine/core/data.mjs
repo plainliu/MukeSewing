@@ -36,6 +36,7 @@ export const MEASURE_ITEMS = {
   B: { label: '胸围', kind: 'girth' },
   A: { label: '腹围', kind: 'girth' },
   S: { label: '肩宽', kind: 'width' },
+  HS: { label: '半肩宽', kind: 'width' },
   SL: { label: '袖长（通袖长）', kind: 'length' },
   AH: { label: '袖笼围', kind: 'girth' },
   UA: { label: '袖肥', kind: 'girth' },
@@ -97,7 +98,7 @@ export const FABRIC_WIDTH = 144;
  */
 export const STYLES = {
   mandarinJacket: {
-    label: '立领对襟上衣（连袖）',
+    label: '平裁对襟衫',
     measureItems: ['BL', 'BH', 'WH', 'N', 'CH', 'B', 'A', 'S', 'SL', 'AH', 'UA'],
     required: ['B', 'N', 'S', 'BL', 'CH', 'SL'], // 胸围 / 领围 / 肩宽 / 衣长 / 领高 / 通袖长
     easeItems: ['eB', 'eN', 'eA', 'eAH', 'eUA', 'eS', 'eC'],
@@ -108,8 +109,20 @@ export const STYLES = {
       },
     },
   },
+  mandarinVest: {
+    label: '中式马甲',
+    measureItems: ['BL', 'N', 'B', 'HS'],
+    required: ['BL', 'N', 'B', 'HS'], // 衣长 / 领围 / 胸围 / 半肩宽
+    easeItems: ['eB', 'eN'],
+    easeSuggest: {
+      eB: {
+        female: { min: 6, max: 16, def: 10 },
+        male: { min: 8, max: 20, def: 12 },
+      },
+    },
+  },
   mamianSkirt: {
-    label: '马面裙（两片裙·死褶）',
+    label: '马面裙',
     measureItems: ['W'], // 净腰围
     required: ['W'],
     easeItems: ['eW', 'ov'],

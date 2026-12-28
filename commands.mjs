@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_STYLE, FABRIC_WIDTH, LEGACY_STYLE_IDS, LENGTH_TIERS, STYLES } from './engine/core/data.mjs';
 import { draftMandarinJacket, MANDARIN_JACKET_DEFAULTS } from './engine/styles/mandarinJacket.mjs';
+import { draftMandarinVest, MANDARIN_VEST_DEFAULTS } from './engine/styles/mandarinVest.mjs';
 import { draftMamianSkirt, MAMIAN_SKIRT_DEFAULTS } from './engine/styles/mamianSkirt.mjs';
 import { renderSheet } from './engine/core/svg.mjs';
 import * as store from './engine/core/store.mjs';
@@ -87,10 +88,24 @@ function makeSkirtStyle(opts) {
   };
 }
 
+function makeVestStyle(opts) {
+  return {
+    ...MANDARIN_VEST_DEFAULTS,
+    k: num(opts.k, MANDARIN_VEST_DEFAULTS.k),
+    hS: num(opts.hs, MANDARIN_VEST_DEFAULTS.hS),
+    d: num(opts.d, MANDARIN_VEST_DEFAULTS.d),
+    eH: num(opts.hem, MANDARIN_VEST_DEFAULTS.eH),
+    sA: num(opts.sa, MANDARIN_VEST_DEFAULTS.sA),
+  };
+}
+
 function draftOf(profile, styleKey, ease, style, opts = {}) {
   const measure = measureOf(profile, opts);
   if (styleKey === 'mamianSkirt') {
     return draftMamianSkirt({ measure, ease, style, fabric: style.fabric, sA: style.sA });
+  }
+  if (styleKey === 'mandarinVest') {
+    return draftMandarinVest({ measure, ease, style });
   }
   return draftMandarinJacket({ measure, ease, style });
 }
@@ -221,7 +236,12 @@ async function run(cmd, args) {
     const ease = profile.ease.values;
     const styleKey =
       LEGACY_STYLE_IDS[(opts.style ?? '').toUpperCase()] ?? opts.style ?? profile.styleKey ?? DEFAULT_STYLE;
-    const style = styleKey === 'mamianSkirt' ? makeSkirtStyle(opts) : makeStyle(opts);
+    const style =
+      styleKey === 'mamianSkirt'
+        ? makeSkirtStyle(opts)
+        : styleKey === 'mandarinVest'
+          ? makeVestStyle(opts)
+          : makeStyle(opts);
     const draft = draftOf(profile, styleKey, ease, style, opts);
     profile.cutSheet = buildCutSheet({ profile, draft, ease, style });
     store.save(profile);
@@ -255,7 +275,7 @@ async function run(cmd, args) {
     const slug = `${styleKey}-${profile.personId}-v${sheet.measurementVersion}`;
     const svgPath = path.join(outDir, `${slug}.svg`);
     const watermark = gate.warnings.length ? '（含未实测项，待实测）' : '';
-    const styleName = STYLES[styleKey]?.label ?? STYLES[DEFAULT_STYLE].label;
+    const styleName = profile.meta?.garmentName || STYLES[styleKey]?.label || STYLES[DEFAULT_STYLE].label;
     fs.writeFileSync(
       svgPath,
       renderSheet({

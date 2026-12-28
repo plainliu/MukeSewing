@@ -5,6 +5,7 @@
 import { DEFAULT_STYLE, FABRIC_WIDTH, LENGTH_TIER_DEFAULT } from '../engine/core/data.mjs';
 import { ensureProfileItems, migrateStyleIds } from '../engine/core/profile.mjs';
 import { MANDARIN_JACKET_DEFAULTS } from '../engine/styles/mandarinJacket.mjs';
+import { MANDARIN_VEST_DEFAULTS } from '../engine/styles/mandarinVest.mjs';
 import { MAMIAN_SKIRT_DEFAULTS } from '../engine/styles/mamianSkirt.mjs';
 
 export const FILE_FORMAT = { app: 'MukeSewing', spec: 'v0.1' };
@@ -62,6 +63,7 @@ export function ensureShape(profile) {
   if (!p.tier) p.tier = LENGTH_TIER_DEFAULT[sex] ?? '中长';
   if (!p.styleParams) p.styleParams = {};
   p.styleParams[DEFAULT_STYLE] = { ...MANDARIN_JACKET_DEFAULTS, ...(p.styleParams[DEFAULT_STYLE] ?? {}) };
+  p.styleParams.mandarinVest = { ...MANDARIN_VEST_DEFAULTS, ...(p.styleParams.mandarinVest ?? {}) };
   p.styleParams.mamianSkirt = { ...MAMIAN_SKIRT_DEFAULTS, fabric: FABRIC_WIDTH, ...(p.styleParams.mamianSkirt ?? {}) };
   ensureProfileItems(p); // 补齐新增量体项、放量项
   // 旧版裁剪数据表缺新款式参数（如单侧撇摆），按「需重新生成」处理

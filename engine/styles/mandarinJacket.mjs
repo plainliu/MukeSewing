@@ -2,7 +2,7 @@ import { quadLength, round } from '../core/bezier.mjs';
 import { FABRIC_WIDTH, EASE_RANGE } from '../core/data.mjs';
 
 /**
- * 立领对襟上衣（连袖）款式参数默认值（规格书 2.2）。款式私有数据，不进 core。
+ * 平裁对襟衫款式参数默认值（规格书 2.2）。款式私有数据，不进 core。
  * 衣长、通袖长、领高已移入量体表（BL / SL / CH），这里只剩真正属于款式的参数。
  */
 export const MANDARIN_JACKET_DEFAULTS = {
@@ -62,7 +62,7 @@ export function solveCollar(N_t) {
 }
 
 /**
- * 立领对襟上衣（连袖）。实现规格书第 4 章与第 6 章。
+ * 平裁对襟衫。实现规格书第 4 章与第 6 章。
  * 输入 measure（尺寸表，衣长/通袖长/领高在此）、ease（放量表）、style（款式参数）。
  */
 export function draftMandarinJacket({ measure, ease, style }) {

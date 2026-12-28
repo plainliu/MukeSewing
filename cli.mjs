@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * M1 命令行入口：立领对襟上衣出图 + 尺寸表 + 校验报告。
+ * M1 命令行入口：平裁对襟衫出图 + 尺寸表 + 校验报告。
  *
  *   node cli.mjs --height 155 --weight 50 --size S --sex female --tier 短衫
  */
@@ -71,7 +71,7 @@ const style = {
 const result = draftMandarinJacket({ measure, ease, style });
 
 console.log('');
-console.log(`立领对襟上衣 · 一人一版  |  ${body.sex} ${body.height}cm ${body.weight}kg ${body.size}码`);
+console.log(`平裁对襟衫 · 一人一版  |  ${body.sex} ${body.height}cm ${body.weight}kg ${body.size}码`);
 console.log('='.repeat(66));
 
 console.log('\n[1] 推荐量体表（规格书 2.5：码表锚定 + 身高缩放 + BMI 修正）');
@@ -146,7 +146,7 @@ if (!result.ok) {
   const cutSheet = buildCutSheet({ profile: sheetProfile, draft: result, ease, style });
   const svg = renderSheet({
     pieces: result.pieces,
-    title: '立领对襟上衣（连袖）· 净样',
+    title: '平裁对襟衫· 净样',
     subtitle: `${body.sex} ${body.height}cm / ${body.weight}kg / ${body.size}码 · 胸围${r1(measure.B)}+放${ease.eB}=${r1(d.wB * 4)} · 衣长${r1(measure.BL)} · 通袖${r1(measure.SL)} · 1单位=1cm · 未含缝份`,
     tables: sheetTables(sheetProfile, cutSheet),
   });

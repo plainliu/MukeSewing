@@ -79,6 +79,7 @@ export function createProfile({ id, body, styleKey = DEFAULT_STYLE, tier }) {
       ...body,
       name: body.name ?? '',
       phone: body.phone ?? '',
+      garmentName: body.garmentName || STYLES[styleKey]?.label || '',
       fabricNote: typeof body.fabricNote === 'string' ? body.fabricNote : '',
       designNote: typeof body.designNote === 'string' ? body.designNote : '',
       fabricImages: Array.isArray(body.fabricImages) ? body.fabricImages : [],
@@ -254,6 +255,8 @@ export function migrateStyleIds(profile) {
  */
 export function ensureProfileItems(profile) {
   profile.styleKey = profile.styleKey ?? DEFAULT_STYLE;
+  profile.meta = profile.meta ?? {};
+  if (!profile.meta.garmentName) profile.meta.garmentName = STYLES[profile.styleKey]?.label ?? '';
   const sex = profile.meta?.sex ?? 'female';
   if (!profile.tier) profile.tier = LENGTH_TIER_DEFAULT[sex] ?? '中长';
 
@@ -288,6 +291,7 @@ export function ensureProfileItems(profile) {
  */
 export function buildCutSheet({ profile, draft, ease, style }) {
   if (draft.style === 'mamianSkirt') return buildSkirtCutSheet({ profile, draft, ease, style });
+  if (draft.style === 'mandarinVest') return buildVestCutSheet({ profile, draft, ease, style });
   const m = profile.measurements;
   const d = draft.derived;
   return {
@@ -329,6 +333,40 @@ export function signSheet(profile, by = '裁缝') {
   if (!profile.cutSheet) throw new Error('裁剪数据表尚未生成，先执行 build');
   profile.cutSheet.signoff = { signed: true, at: now(), by };
   return profile;
+}
+
+/** 中式马甲裁剪数据表 */
+function buildVestCutSheet({ profile, draft, ease, style }) {
+  const m = profile.measurements;
+  const d = draft.derived;
+  return {
+    style: 'mandarinVest',
+    builtAt: now(),
+    measurementVersion: profile.measureVersion,
+    easeValues: { ...ease },
+    styleParams: { ...style },
+    rows: [
+      { part: '胸围', net: m.B.value, ease: ease.eB, finished: r1(m.B.value + ease.eB) },
+      { part: '下摆围', net: null, ease: `4×${style.eH}`, finished: r1(d.hemWidth) },
+      { part: '领围', net: m.N.value, ease: ease.eN, finished: r1(m.N.value + ease.eN) },
+      { part: '半肩宽', net: m.HS.value, ease: '—', finished: r1(m.HS.value) },
+      { part: '衣长(肩线下量)', net: m.BL.value, ease: '—', finished: r1(m.BL.value) },
+    ],
+    derived: [
+      { part: '腋点深', value: r1(d.yArm) },
+      { part: '横开领', value: r1(d.aS) },
+      { part: '前领深', value: r1(d.dFN) },
+      { part: '后领深', value: r1(d.dBN) },
+      { part: '领口弧长', value: r1(d.arcTotal) },
+      { part: '后袖笼弧长', value: r1(d.armArcBack) },
+      { part: '前袖笼弧长', value: r1(d.armArcFront) },
+      { part: '侧缝长', value: r1(d.sideSeamBack) },
+      { part: '单侧撇摆', value: r1(style.eH) },
+      { part: '后片半宽/前片半宽', value: `${r1(d.wBack)} / ${r1(d.wFront)}` },
+    ],
+    checks: draft.checks,
+    signoff: { signed: false, at: null, by: null },
+  };
 }
 
 /** 马面裙裁剪数据表：腰围才有净/放量/成品三列，其余是款式定值 */

@@ -19,6 +19,7 @@ import {
 } from '../engine/core/profile.mjs';
 import { gateDraft, gateFinal } from '../engine/core/gates.mjs';
 import { draftMandarinJacket, MANDARIN_JACKET_DEFAULTS } from '../engine/styles/mandarinJacket.mjs';
+import { draftMandarinVest, MANDARIN_VEST_DEFAULTS } from '../engine/styles/mandarinVest.mjs';
 import { draftMamianSkirt, MAMIAN_SKIRT_DEFAULTS } from '../engine/styles/mamianSkirt.mjs';
 import { renderSheet } from '../engine/core/svg.mjs';
 import { profilesFrom, mergeProfiles, copyAsNewOrder, wrapProfile, wrapBackup, ensureShape } from './importer.mjs';
@@ -135,6 +136,8 @@ window.addEventListener('beforeunload', () => {
   if (noteSaveTimer) saveDb();
 });
 const cur = () => (curId ? db.data[curId] : null);
+const styleLabel = (styleKey) => STYLES[styleKey]?.label ?? STYLES[DEFAULT_STYLE].label;
+const garmentNameOf = (p) => p?.meta?.garmentName || styleLabel(p?.styleKey ?? pendingStyle);
 
 function download(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json;charset=utf-8' }));
@@ -226,6 +229,7 @@ function newProfile(meta, tier) {
   const p = createProfile({ id, body: meta, styleKey: pendingStyle, tier: tier || undefined });
   p.styleParams = {
     mandarinJacket: { ...MANDARIN_JACKET_DEFAULTS },
+    mandarinVest: { ...MANDARIN_VEST_DEFAULTS },
     mamianSkirt: { ...MAMIAN_SKIRT_DEFAULTS, fabric: FABRIC_WIDTH },
   };
   db.ids.push(id);
@@ -267,6 +271,9 @@ function makeDraft(p, styleKey, ease, style) {
   if (styleKey === 'mamianSkirt') {
     return draftMamianSkirt({ measure, ease, style, fabric: style.fabric, sA: style.sA });
   }
+  if (styleKey === 'mandarinVest') {
+    return draftMandarinVest({ measure, ease, style });
+  }
   return draftMandarinJacket({ measure, ease, style });
 }
 
@@ -288,7 +295,7 @@ function draftCurrent() {
   if (!gate.ok) return render();
   const sheet = p.cutSheet;
   const draft = makeDraft(p, sheet.style, sheet.easeValues, sheet.styleParams);
-  const styleName = STYLES[sheet.style]?.label ?? STYLES[DEFAULT_STYLE].label;
+  const styleName = p.meta.garmentName || STYLES[sheet.style]?.label || STYLES[DEFAULT_STYLE].label;
   const who = [p.meta.name, p.personId].filter(Boolean).join(' · ');
   const svg = renderSheet({
     pieces: draft.pieces,
@@ -322,7 +329,8 @@ function renderList(p) {
     .map((id) => {
       const it = db.data[id];
       const on = id === curId ? 'on' : '';
-      const title = it.meta.name ? esc(it.meta.name) : `<span class="pid">${id}</span>`;
+      const fullName = [it.meta.name, garmentNameOf(it)].filter(Boolean).join('-');
+      const title = fullName ? esc(fullName) : `<span class="pid">${id}</span>`;
       const bits = [
         it.meta.name ? id : '',
         it.originId ? '← ' + it.originId : '',
@@ -438,7 +446,8 @@ function step1(p) {
         </div>
       </div>
       <hr class="divider" />
-      <div class="field" style="margin-bottom:10px"><label>款式</label><div class="chips">${styleChips}</div></div>
+      <div class="field" style="margin-bottom:10px"><label>款式（基础版型）</label><div class="chips">${styleChips}</div></div>
+      <div class="field" style="margin-bottom:10px"><label>成衣名</label><input type="text" ${attr('garmentName')} value="${esc(garmentNameOf(p))}" placeholder="默认款式名"></div>
       ${notesHtml(m)}
     </div>
   </section>`;
@@ -573,14 +582,21 @@ function step4(p) {
           ['d', '后片加放'],
           ['eH', '单侧撇摆'],
         ]
-      : [
-          ['L', '裙长'],
-          ['pw', '裙门宽'],
-          ['n', '单侧褶数'],
-          ['r', '褶深比'],
-          ['hW', '腰头高'],
-          ['fabric', '布幅'],
-        ];
+      : key === 'mandarinVest'
+        ? [
+            ['eH', '单侧撇摆'],
+            ['k', '袖窿深定数'],
+            ['hS', '落肩量'],
+            ['d', '后片加放'],
+          ]
+        : [
+            ['L', '裙长'],
+            ['pw', '裙门宽'],
+            ['n', '单侧褶数'],
+            ['r', '褶深比'],
+            ['hW', '腰头高'],
+            ['fabric', '布幅'],
+          ];
 
   const paramHtml = fields
     .map(
@@ -594,7 +610,11 @@ function step4(p) {
     <div class="body">
       <div class="side-head" style="margin-bottom:8px">款式在步骤 1 选定
         <span style="font-weight:400;color:var(--ink-3)">${
-          key === DEFAULT_STYLE ? '衣长/领高/通袖长在量体表里' : '腰口净尺寸取量体表的腰围'
+          key === DEFAULT_STYLE
+            ? '衣长/领高/通袖长在量体表里'
+            : key === 'mandarinVest'
+              ? '衣长/领围/胸围/半肩宽在量体表里'
+              : '腰口净尺寸取量体表的腰围'
         }</span>
       </div>
       <div class="grid">${paramHtml}</div>
@@ -705,8 +725,11 @@ document.addEventListener('click', (e) => {
     const key = chipStyle.dataset.styleKey;
     if (p) {
       if (p.styleKey !== key) {
+        const prevLabel = styleLabel(p.styleKey);
         p.styleKey = key;
         p.cutSheet = null; // 换款式＝换一件衣服，裁剪数据表必须重新生成
+        // 成衣名未改过时，跟随新的基础版型名
+        if (!p.meta.garmentName || p.meta.garmentName === prevLabel) p.meta.garmentName = styleLabel(key);
         // 新款式若缺放量项，用该款式的默认值补齐
         for (const k of STYLES[key]?.easeItems ?? []) {
           if (p.ease.values[k] === undefined) p.ease.values[k] = recommendedEase(p, k);
@@ -714,7 +737,11 @@ document.addEventListener('click', (e) => {
         saveDb();
       }
     } else {
+      const prevLabel = styleLabel(pendingStyle);
       pendingStyle = key;
+      if (!pendingMeta.garmentName || pendingMeta.garmentName === prevLabel) {
+        pendingMeta.garmentName = styleLabel(key);
+      }
     }
     render();
     return;

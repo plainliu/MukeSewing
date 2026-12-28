@@ -31,6 +31,7 @@ export function recommend(body, tier) {
     W: anchor.W0 * fW,
     N: anchor.N0 * sH,
     S: anchor.S0 * sH,
+    HS: (anchor.S0 * sH) / 2, // 半肩宽
     // 以下为按身高/胸围的经验初值（脚手架，不是版型依据）
     BL: height * ratio, // 衣长（肩线下量）
     BH: height * 0.155, // 胸高
