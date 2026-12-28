@@ -26,6 +26,7 @@ import {
   resolveEase,
   buildCutSheet,
   signSheet,
+  sheetTables,
   MEASURE_LABELS,
 } from './engine/core/profile.mjs';
 import { gateDraft, gateFinal, printGate } from './engine/core/gates.mjs';
@@ -261,6 +262,7 @@ async function run(cmd, args) {
         pieces: draft.pieces,
         title: `${styleName} · 净样 ${watermark}`,
         subtitle: `${profile.meta.sex} ${profile.meta.height}cm ${profile.meta.weight}kg · 量体表 v${sheet.measurementVersion} · 1单位=1cm · 未含缝份`,
+        tables: sheetTables(profile, sheet),
       }),
       'utf8'
     );

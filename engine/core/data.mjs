@@ -20,6 +20,9 @@ export const SIZE_TABLE = {
 /** 推荐值模型系数（规格书 2.5，待校核） */
 export const RECOMMEND_COEF = { aB: 0.018, aW: 0.020, BMI0: 21 };
 
+/** 基础信息允许范围（建档与改基础信息共用同一口径） */
+export const BODY_LIMITS = { height: [120, 220], weight: [30, 160] };
+
 /**
  * 量体项登记表。kind：girth 围度 / length 长度 / width 宽度。
  * 各款式在 STYLES[*].measureItems 里选用自己的子集。
@@ -41,6 +44,19 @@ export const MEASURE_ITEMS = {
 
 /** 逐部位放量基线。只有给了建议的项才会被建议值覆盖（见 easeDefault） */
 export const EASE_BASE = { eB: 16, eN: 1, eA: 0, eAH: 0, eUA: 0, eS: 0, eC: 4, eW: 3, ov: 6 };
+
+/** 放量项名称（界面、命令行、纸样图数据表共用） */
+export const EASE_LABELS = {
+  eB: '胸围放量',
+  eN: '领围放量',
+  eA: '腹围放量',
+  eAH: '袖笼围放量',
+  eUA: '袖肥放量',
+  eS: '肩宽放量',
+  eC: '袖口放量',
+  eW: '裙腰放量',
+  ov: '侧向重叠',
+};
 
 /** 放量允许范围，超出即 error */
 export const EASE_RANGE = {

@@ -1,11 +1,15 @@
 import { recommend } from './measure.mjs';
 import {
+  BODY_LIMITS,
   DEFAULT_STYLE,
   EASE_BASE,
+  EASE_LABELS,
   LENGTH_TIERS,
   LENGTH_TIER_DEFAULT,
   LEGACY_STYLE_IDS,
   MEASURE_ITEMS,
+  SIZE_TABLE,
+  STYLES,
   easeDefault,
   easeDefaults,
 } from './data.mjs';
@@ -20,10 +24,38 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 
 /**
+ * 基础信息校验：建档与改基础信息共用同一口径，不合法直接抛错。
+ */
+export function validateBody(body = {}) {
+  const sex = body.sex ?? 'female';
+  const table = SIZE_TABLE[sex];
+  if (!table) throw new Error(`未知性别：${sex}（可选 ${Object.keys(SIZE_TABLE).join(' / ')}）`);
+  for (const [field, label] of [
+    ['height', '身高'],
+    ['weight', '体重'],
+  ]) {
+    const value = Number(body[field]);
+    const [lo, hi] = BODY_LIMITS[field];
+    if (!Number.isFinite(value) || value < lo || value > hi) {
+      throw new Error(`${label}需在 ${lo}–${hi} 之间`);
+    }
+  }
+  const sizes = Object.keys(table);
+  if (!sizes.includes(body.size)) {
+    throw new Error(`未知分码：${body.size}（可选 ${sizes.join(' / ')}）`);
+  }
+  return true;
+}
+
+/**
  * 第 1 步：建档。款式与衣长档位在这里选定；生成参考量体表，实际量体表初始全部为 recommended。
  * 放量按「款式 + 性别」的建议初始化（当前只有胸围有建议，其余取基线）。
  */
 export function createProfile({ id, body, styleKey = DEFAULT_STYLE, tier }) {
+  validateBody(body ?? {});
+  if (!STYLES[styleKey]) {
+    throw new Error(`未知款式：${styleKey}（可选 ${Object.keys(STYLES).join(' / ')}）`);
+  }
   if (tier !== undefined && LENGTH_TIERS[tier] === undefined) {
     throw new Error(`未知衣长档位：${tier}（可选 ${Object.keys(LENGTH_TIERS).join(' / ')}）`);
   }
@@ -47,6 +79,10 @@ export function createProfile({ id, body, styleKey = DEFAULT_STYLE, tier }) {
       ...body,
       name: body.name ?? '',
       phone: body.phone ?? '',
+      fabricNote: typeof body.fabricNote === 'string' ? body.fabricNote : '',
+      designNote: typeof body.designNote === 'string' ? body.designNote : '',
+      fabricImages: Array.isArray(body.fabricImages) ? body.fabricImages : [],
+      designImages: Array.isArray(body.designImages) ? body.designImages : [],
       bmi: r2(ref.meta.bmi),
     },
     measureVersion: 1,
@@ -326,4 +362,35 @@ function buildSkirtCutSheet({ profile, draft, ease, style }) {
     checks: draft.checks,
     signoff: { signed: false, at: null, by: null },
   };
+}
+
+/**
+ * 纸样图附带的数据表：量体、放量、成衣，随 SVG 一起存档。
+ * 返回给 renderSheet 的 tables 结构。
+ */
+export function sheetTables(profile, sheet) {
+  const styleKey = sheet?.style ?? profile.styleKey ?? DEFAULT_STYLE;
+  const spec = STYLES[styleKey] ?? STYLES[DEFAULT_STYLE];
+  const easeValues = sheet?.easeValues ?? profile.ease.values;
+  const fmt = (v) => (typeof v === 'number' ? String(r1(v)) : String(v ?? '—'));
+  return [
+    {
+      title: '量体数据 (cm)',
+      headers: ['部位', '数值', '来源'],
+      rows: spec.measureItems.map((k) => {
+        const it = profile.measurements[k];
+        return [MEASURE_LABELS[k], fmt(it?.value), it?.source === 'measured' ? '实测' : '推荐'];
+      }),
+    },
+    {
+      title: '放量 (cm)',
+      headers: ['部位', '放量'],
+      rows: spec.easeItems.map((k) => [EASE_LABELS[k] ?? k, fmt(easeValues[k])]),
+    },
+    {
+      title: '成衣数据 (cm)',
+      headers: ['部位', '成品'],
+      rows: (sheet?.rows ?? []).map((r) => [r.part, fmt(r.finished)]),
+    },
+  ];
 }

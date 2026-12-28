@@ -9,6 +9,7 @@ import path from 'node:path';
 import { EASE_BASE, LENGTH_TIERS, LENGTH_TIER_DEFAULT, easeDefaults } from './engine/core/data.mjs';
 import { recommend } from './engine/core/measure.mjs';
 import { draftMandarinJacket, solveCollar, MANDARIN_JACKET_DEFAULTS } from './engine/styles/mandarinJacket.mjs';
+import { buildCutSheet, sheetTables } from './engine/core/profile.mjs';
 import { renderSheet } from './engine/core/svg.mjs';
 
 // 三张表 + 闸门模式（带子命令）；无子命令时走下面的即时制版模式
@@ -132,10 +133,22 @@ const jsonPath = path.join(outDir, `${slug}.json`);
 if (!result.ok) {
   console.log('\n[!] 存在 error 级校验未通过，按规格书不出图。');
 } else {
+  const sheetProfile = {
+    styleKey: 'mandarinJacket',
+    measurements: Object.fromEntries(
+      Object.entries(measure)
+        .filter(([k]) => k !== 'meta')
+        .map(([k, v]) => [k, { value: v, source: 'recommended' }])
+    ),
+    measureVersion: 1,
+    ease: { values: ease, meta: {} },
+  };
+  const cutSheet = buildCutSheet({ profile: sheetProfile, draft: result, ease, style });
   const svg = renderSheet({
     pieces: result.pieces,
     title: '立领对襟上衣（连袖）· 净样',
     subtitle: `${body.sex} ${body.height}cm / ${body.weight}kg / ${body.size}码 · 胸围${r1(measure.B)}+放${ease.eB}=${r1(d.wB * 4)} · 衣长${r1(measure.BL)} · 通袖${r1(measure.SL)} · 1单位=1cm · 未含缝份`,
+    tables: sheetTables(sheetProfile, cutSheet),
   });
   fs.writeFileSync(svgPath, svg, 'utf8');
 }

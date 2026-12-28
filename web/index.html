@@ -28,6 +28,7 @@
           <button class="btn tiny ghost" data-act="import">导入</button>
         </div>
         <input type="file" id="importFile" accept=".json,application/json" hidden />
+        <input type="file" id="noteImageFile" accept="image/*" multiple hidden />
         <p class="hint">数据存于本机浏览器 localStorage，不上传。换机器用导出／导入 JSON。</p>
       </aside>
 
@@ -42,6 +43,8 @@
         <div id="snapList" class="snaps"></div>
       </aside>
     </div>
+
+    <div id="lightbox" class="lightbox" hidden><img alt="图片预览" /></div>
 
     <script type="module" src="./app.mjs"></script>
   </body>

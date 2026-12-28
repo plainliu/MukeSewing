@@ -47,7 +47,47 @@ function pathOf(cmds) {
     .join(' ');
 }
 
-export function renderSheet({ pieces, title = '', subtitle = '' }) {
+/** 纸样图附带的数据表（量体 / 放量 / 成衣），排在裁片下方，随图存档 */
+function renderTables(tables, x0, y0) {
+  const fontSize = 2.4;
+  const rowH = 4.4;
+  let x = x0;
+  let out = '';
+  let maxY = y0;
+  for (const t of tables) {
+    const colW = t.headers.map((h, i) => {
+      let w = textWidth(String(h), fontSize);
+      for (const row of t.rows) w = Math.max(w, textWidth(String(row[i] ?? ''), fontSize));
+      return w + 3.2;
+    });
+    const w = colW.reduce((a, b) => a + b, 0);
+    const top = y0 + 4.4; // 标题下方
+    const h = (t.rows.length + 1) * rowH;
+    const gx = x;
+    out += `<text x="${gx.toFixed(2)}" y="${(y0 + 2.8).toFixed(2)}" class="tbltitle">${t.title}</text>`;
+    out += `<rect x="${gx.toFixed(2)}" y="${top.toFixed(2)}" width="${w.toFixed(2)}" height="${rowH.toFixed(2)}" class="tblhead"/>`;
+    out += `<rect x="${gx.toFixed(2)}" y="${top.toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" class="tblbox"/>`;
+    let cx = gx;
+    t.headers.forEach((hd, i) => {
+      out += `<text x="${(cx + 1.2).toFixed(2)}" y="${(top + 2.9).toFixed(2)}" class="tblcell">${hd}</text>`;
+      cx += colW[i];
+    });
+    t.rows.forEach((row, ri) => {
+      const ry = top + rowH * (ri + 1);
+      out += `<line x1="${gx.toFixed(2)}" y1="${ry.toFixed(2)}" x2="${(gx + w).toFixed(2)}" y2="${ry.toFixed(2)}" class="tblline"/>`;
+      let tx = gx;
+      row.forEach((cell, ci) => {
+        out += `<text x="${(tx + 1.2).toFixed(2)}" y="${(ry + 2.9).toFixed(2)}" class="tblcell">${cell}</text>`;
+        tx += colW[ci];
+      });
+    });
+    x += w + 8;
+    maxY = Math.max(maxY, top + h);
+  }
+  return { svg: out, width: x - 8 - x0, height: maxY - y0 };
+}
+
+export function renderSheet({ pieces, title = '', subtitle = '', tables = [] }) {
   const GAP_X = 18;
   const GAP_Y = 22;
   const boxes = pieces.map((p) => ({ piece: p, box: bboxOf(p) }));
@@ -70,8 +110,14 @@ export function renderSheet({ pieces, title = '', subtitle = '' }) {
     rowH = Math.max(rowH, item.box.h);
     col += 1;
   }
-  const totalW = Math.max(...placed.map((p) => p.x + p.box.w));
-  const totalH = cursorY + rowH;
+  const piecesW = Math.max(...placed.map((p) => p.x + p.box.w));
+  const piecesH = cursorY + rowH;
+
+  // 数据表放在裁片上方，裁片整体下移，避免遮挡
+  const tableBlock = tables.length ? renderTables(tables, 0, 0) : { svg: '', width: 0, height: 0 };
+  const piecesOffsetY = tables.length ? tableBlock.height + GAP_Y : 0;
+  const totalW = Math.max(piecesW, tableBlock.width);
+  const totalH = piecesOffsetY + piecesH;
 
   const pad = 6;
   const headH = subtitle ? 12 : title ? 6 : 0;
@@ -83,7 +129,7 @@ export function renderSheet({ pieces, title = '', subtitle = '' }) {
   const body = placed
     .map(({ piece, box, x, y }) => {
       const tx = x - box.minX;
-      const ty = y - box.minY;
+      const ty = y - box.minY + piecesOffsetY;
       const labels = (piece.labels ?? [])
         .map(
           (l) =>
@@ -134,9 +180,15 @@ export function renderSheet({ pieces, title = '', subtitle = '' }) {
     .foldline { stroke: #8a6d3b; stroke-width: 0.2; stroke-dasharray: 2.6 1; fill: none; }
     .title { fill: #1f1f1f; font: 4.2px ${FONT}; font-weight: 600; }
     .sub { fill: #5b5b5b; font: 2.8px ${FONT}; }
+    .tbltitle { fill: #1f1f1f; font: 2.8px ${FONT}; font-weight: 600; }
+    .tblhead { fill: #f0efec; }
+    .tblbox { fill: none; stroke: #1f1f1f; stroke-width: 0.16; }
+    .tblcell { fill: #333; font: 2.4px ${FONT}; }
+    .tblline { stroke: #c9c9c4; stroke-width: 0.12; }
   </style>
   ${title ? `<text x="0" y="${(vbY + 4.2).toFixed(2)}" class="title">${title}</text>` : ''}
   ${subtitle ? `<text x="0" y="${(vbY + 8.6).toFixed(2)}" class="sub">${subtitle}</text>` : ''}
   ${body}
+  ${tableBlock.svg}
 </svg>`;
 }

@@ -54,6 +54,10 @@ export function ensureShape(profile) {
   if (!Array.isArray(p.revisions)) p.revisions = [];
   if (!Number.isFinite(p.measureVersion)) p.measureVersion = 1;
   if (!p.styleKey) p.styleKey = DEFAULT_STYLE;
+  // 面料/设计思路备注与图片：旧档案或旧导出文件缺失时补空
+  p.meta = p.meta ?? {};
+  for (const k of ['fabricNote', 'designNote']) if (typeof p.meta[k] !== 'string') p.meta[k] = '';
+  for (const k of ['fabricImages', 'designImages']) if (!Array.isArray(p.meta[k])) p.meta[k] = [];
   const sex = p.meta?.sex ?? 'female';
   if (!p.tier) p.tier = LENGTH_TIER_DEFAULT[sex] ?? '中长';
   if (!p.styleParams) p.styleParams = {};

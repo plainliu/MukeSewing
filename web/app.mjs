@@ -14,6 +14,7 @@ import {
   resolveEase,
   buildCutSheet,
   signSheet,
+  sheetTables,
   MEASURE_LABELS,
 } from '../engine/core/profile.mjs';
 import { gateDraft, gateFinal } from '../engine/core/gates.mjs';
@@ -22,7 +23,9 @@ import { draftMamianSkirt, MAMIAN_SKIRT_DEFAULTS } from '../engine/styles/mamian
 import { renderSheet } from '../engine/core/svg.mjs';
 import { profilesFrom, mergeProfiles, copyAsNewOrder, wrapProfile, wrapBackup, ensureShape } from './importer.mjs';
 import {
+  BODY_LIMITS,
   DEFAULT_STYLE,
+  EASE_LABELS,
   EASE_RANGE,
   FABRIC_WIDTH,
   LENGTH_TIERS,
@@ -32,26 +35,61 @@ import {
 } from '../engine/core/data.mjs';
 
 const STORE = 'mukesewing.v1';
-const EASE_LABELS = {
-  eB: '胸围放量',
-  eN: '领围放量',
-  eA: '腹围放量',
-  eAH: '袖笼围放量',
-  eUA: '袖肥放量',
-  eS: '肩宽放量',
-  eC: '袖口放量',
-  eW: '裙腰放量',
-  ov: '侧向重叠',
-};
 const REASONS = ['面料厚度', '活动量', '客户偏好', '遮蔽体型', '试身修正'];
 const SEX_CN = { female: '女', male: '男' };
+
+const MAX_IMAGES = 4; // 每类图片上限，避免 localStorage 超限
+const MAX_IMAGE_SIDE = 1000; // 上传图片压缩后的最长边（px）
+const IMAGE_QUALITY = 0.72;
+
+const DEFAULT_META = {
+  name: '',
+  phone: '',
+  sex: 'female',
+  height: 158,
+  weight: 52,
+  size: 'S',
+  fabricNote: '',
+  designNote: '',
+  fabricImages: [],
+  designImages: [],
+};
+const defaultMeta = () => ({ ...DEFAULT_META, fabricImages: [], designImages: [] });
+
+/** 放量项对应的净尺寸来源：量体项 key；袖口围取款式参数 CF，重叠无对应净尺寸 */
+const EASE_MEASURE_KEY = { eB: 'B', eN: 'N', eA: 'A', eAH: 'AH', eUA: 'UA', eS: 'S', eW: 'W' };
+
+/** 建档区的备注/图片块：kind 对应界面与图片字段前缀 */
+const NOTE_BLOCKS = [
+  {
+    kind: 'fabric',
+    title: '面料',
+    noteKey: 'fabricNote',
+    imgKey: 'fabricImages',
+    placeholder: '面料名称、成分、克重、门幅、颜色、供应商等',
+    imgLabel: '面料图片',
+    imgHint: '可上传面料照片 / 色卡',
+  },
+  {
+    kind: 'design',
+    title: '设计思路',
+    noteKey: 'designNote',
+    imgKey: 'designImages',
+    placeholder: '款式细节、工艺要求、客户想法、参考来源等',
+    imgLabel: '上传设计图',
+    imgHint: '可上传款式图 / 参考图',
+  },
+];
 
 let db = loadDb();
 let curId = db.ids[0] ?? null;
 let pendingStyle = DEFAULT_STYLE; // 建档前的款式选择
 let pendingTier = null; // 建档前的衣长档位；null 表示跟着性别默认走
+let pendingMeta = defaultMeta(); // 建档前的表单草稿，切款式/重绘不丢输入
 let easeReason = REASONS[0];
 let shownSnap = 0;
+let uploadKind = null; // 当前触发文件选择的图片类别（fabric / design）
+let noteSaveTimer = null;
 
 const r1 = (v) => (Number.isFinite(Number(v)) ? (Math.round(Number(v) * 10) / 10).toFixed(1) : '—');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -73,12 +111,29 @@ function loadDb() {
   return stored;
 }
 function saveDb() {
+  clearTimeout(noteSaveTimer);
+  noteSaveTimer = null;
   try {
     localStorage.setItem(STORE, JSON.stringify(db));
+    return true;
   } catch (e) {
-    console.warn('存储失败（可能是 SVG 快照过多）', e);
+    console.warn('存储失败（可能是图片或 SVG 快照过多）', e);
+    return false;
   }
 }
+
+/** 备注输入防抖保存，避免图片较多时每次按键都序列化整个档案库 */
+function saveNotesSoon() {
+  clearTimeout(noteSaveTimer);
+  noteSaveTimer = setTimeout(() => {
+    noteSaveTimer = null;
+    saveDb();
+  }, 250);
+}
+
+window.addEventListener('beforeunload', () => {
+  if (noteSaveTimer) saveDb();
+});
 const cur = () => (curId ? db.data[curId] : null);
 
 function download(name, text) {
@@ -90,6 +145,39 @@ function download(name, text) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+/** 读取图片并压缩成 JPEG dataURL，控制 localStorage 占用 */
+function compressImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', IMAGE_QUALITY));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('图片无法解析'));
+    };
+    img.src = url;
+  });
+}
+
+function showLightbox(src) {
+  const box = document.getElementById('lightbox');
+  box.querySelector('img').src = src;
+  box.hidden = false;
 }
 
 async function importJson(file) {
@@ -122,9 +210,20 @@ function tierOf(p) {
   return p.tier ?? LENGTH_TIER_DEFAULT[p.meta.sex] ?? '中长';
 }
 
+/** 取已有 pXXXX 的最大序号 +1，删除档案后新建也不会撞号 */
+function nextProfileId() {
+  const max = db.ids.reduce((m, id) => {
+    const hit = /^p(\d+)$/.exec(id);
+    return hit ? Math.max(m, Number(hit[1])) : m;
+  }, 0);
+  let n = max + 1;
+  while (db.data['p' + String(n).padStart(4, '0')]) n += 1;
+  return 'p' + String(n).padStart(4, '0');
+}
+
 function newProfile(meta, tier) {
-  const id = 'p' + String(db.ids.length + 1).padStart(4, '0');
-  const p = createProfile({ id, body: meta, styleKey: pendingStyle, tier });
+  const id = nextProfileId();
+  const p = createProfile({ id, body: meta, styleKey: pendingStyle, tier: tier || undefined });
   p.styleParams = {
     mandarinJacket: { ...MANDARIN_JACKET_DEFAULTS },
     mamianSkirt: { ...MAMIAN_SKIRT_DEFAULTS, fabric: FABRIC_WIDTH },
@@ -132,6 +231,8 @@ function newProfile(meta, tier) {
   db.ids.push(id);
   db.data[id] = p;
   curId = id;
+  pendingMeta = defaultMeta();
+  pendingTier = null;
   saveDb();
   return p;
 }
@@ -141,7 +242,7 @@ function applyMeta(p, field, raw, silent = false) {
   const isNum = field === 'height' || field === 'weight';
   const value = isNum ? Number(raw) : raw;
   if (isNum && !Number.isFinite(value)) return true;
-  const limit = { height: [120, 220], weight: [30, 160] }[field];
+  const limit = BODY_LIMITS[field];
   if (limit && (value < limit[0] || value > limit[1])) {
     if (!silent) alert(`${field === 'height' ? '身高' : '体重'}需在 ${limit[0]}–${limit[1]} 之间`);
     return false;
@@ -193,6 +294,7 @@ function draftCurrent() {
     pieces: draft.pieces,
     title: `${styleName} · 净样${gate.warnings.length ? '（待实测）' : ''}`,
     subtitle: `${who} · ${p.meta.sex === 'male' ? '男' : '女'} ${p.meta.height}cm ${p.meta.weight}kg · 量体表 v${sheet.measurementVersion} · 1单位=1cm · 未含缝份`,
+    tables: sheetTables(p, sheet),
   });
   p.snapshots = p.snapshots ?? [];
   p.snapshots.unshift({ at: nowIso(), v: sheet.measurementVersion, ok: draft.ok, signed: sheet.signoff.signed, svg });
@@ -207,8 +309,8 @@ function draftCurrent() {
 function render() {
   const p = cur();
   renderList(p);
-  const html = [step1(p)];
-  if (p) html.push(step2(p), step3(p), step4(p), step5(p));
+  const html = [step1(p), step2(p)];
+  if (p) html.push(step3(p), step4(p), step5(p));
   document.getElementById('steps').innerHTML = html.join('');
   renderBadge(p);
   renderPreview(p);
@@ -285,30 +387,46 @@ function gateHtml(g, label) {
   return `<div class="gate ${cls}"><strong>${label}：${head}</strong>${items ? `<ul>${items}</ul>` : ''}</div>`;
 }
 
+/** 建档区的面料 / 设计思路备注与图片 */
+function notesHtml(m) {
+  const cards = NOTE_BLOCKS.map((b) => {
+    const note = m[b.noteKey] ?? '';
+    const images = m[b.imgKey] ?? [];
+    const thumbs = images
+      .map(
+        (img) =>
+          `<div class="thumb" data-act="view-image" data-kind="${b.kind}" data-id="${esc(img.id)}" title="${esc(img.name ?? '')}">
+             <img src="${img.dataUrl}" alt="${esc(img.name ?? b.title)}">
+             <button class="thumb-del" data-act="remove-image" data-kind="${b.kind}" data-id="${esc(img.id)}" title="删除">✕</button>
+           </div>`
+      )
+      .join('');
+    const addBtn =
+      images.length < MAX_IMAGES
+        ? `<button class="thumb-add" data-act="add-image" data-kind="${b.kind}">＋<span>${b.imgLabel}</span></button>`
+        : '';
+    return `<div class="note-card" data-note-card="${b.kind}">
+      <div class="note-head"><span>${b.title}</span><span>${images.length}/${MAX_IMAGES} 张</span></div>
+      <textarea data-note="${b.noteKey}" rows="3" placeholder="${b.placeholder}">${esc(note)}</textarea>
+      <div class="thumbs">${thumbs}${addBtn}</div>
+      <p class="hint" style="margin:0">${b.imgHint}，自动压缩后存本机</p>
+    </div>`;
+  }).join('');
+  return `<div class="note-cards">${cards}</div>`;
+}
+
 /* ---- 步骤 1 ---- */
 function step1(p) {
-  const m = p?.meta ?? { sex: 'female', height: 158, weight: 52, size: 'S', name: '', phone: '' };
-  const sizes = ['S', 'M', 'L'];
+  const m = p?.meta ?? pendingMeta;
   const styleKey = p?.styleKey ?? pendingStyle;
   const styleChips = Object.entries(STYLES)
     .map(([k, s]) => `<span class="chip ${styleKey === k ? 'on' : ''}" data-style-key="${k}">${s.label}</span>`)
     .join('');
   // 已有档案时联系方式即时生效（不触发表格重算）；建档时随表单一起提交
   const attr = (f) => (p ? `data-contact="${f}"` : `data-meta="${f}"`);
-  const hasLength = (STYLES[styleKey]?.measureItems ?? []).includes('BL');
-  const tierVal = p ? tierOf(p) : pendingTier ?? LENGTH_TIER_DEFAULT[m.sex] ?? '中长';
-  const tierHtml = hasLength
-    ? `<div class="field" style="max-width:200px;margin-bottom:10px"><label>衣长档位</label><select data-tier>${Object.keys(
-        LENGTH_TIERS
-      )
-        .map((o) => `<option ${o === tierVal ? 'selected' : ''}>${o}</option>`)
-        .join('')}</select></div>`
-    : '';
   return `<section class="step done">
-    <header><span class="n">1</span>建档 · 款式与参考量体表<span class="sub">先定款式，再推人体尺寸</span></header>
+    <header><span class="n">1</span>建档 · 客户与款式<span class="sub">先定款式，再填量体</span></header>
     <div class="body">
-      <div class="field" style="margin-bottom:10px"><label>款式</label><div class="chips">${styleChips}</div></div>
-      ${tierHtml}
       <div class="grid">
         <div class="field"><label>姓名</label><input type="text" ${attr('name')} value="${esc(m.name ?? '')}" placeholder="客户姓名"></div>
         <div class="field"><label>联系方式</label><input type="text" ${attr('phone')} value="${esc(m.phone ?? '')}" placeholder="电话 / 微信"></div>
@@ -318,51 +436,81 @@ function step1(p) {
             <option value="male" ${m.sex === 'male' ? 'selected' : ''}>男</option>
           </select>
         </div>
-        <div class="field"><label>身高 cm</label><input type="number" step="0.5" data-meta="height" value="${m.height}"></div>
-        <div class="field"><label>体重 kg</label><input type="number" step="0.5" data-meta="weight" value="${m.weight}"></div>
-        <div class="field"><label>分码</label>
-          <select data-meta="size">${sizes.map((s) => `<option ${m.size === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
-        </div>
       </div>
-      <div class="row">
-        ${p ? `<button class="btn ghost" data-act="refresh">重算参考值</button>
-               <span class="hint" style="margin:0">改基础信息即时生效，只重算「推荐」项</span>` : `<button class="btn primary" data-act="create">建档并推算</button>`}
-      </div>
-      ${p ? `<p class="hint">BMI ${p.meta.bmi} · 参考值置信度 ${(p.measurements.B.confidence * 100).toFixed(0)}%${hasLength ? ` · 衣长 ${r1(p.measurements.BL.value)}（${p.measurements.BL.source === 'recommended' ? '档位推荐' : '已实测'}）` : ''}。重算不覆盖已实测项（R1）。</p>` : ''}
+      <hr class="divider" />
+      <div class="field" style="margin-bottom:10px"><label>款式</label><div class="chips">${styleChips}</div></div>
+      ${notesHtml(m)}
     </div>
   </section>`;
 }
 
 /* ---- 步骤 2 ---- */
 function step2(p) {
-  const spec = STYLES[p.styleKey] ?? STYLES[DEFAULT_STYLE];
-  const required = new Set(spec.required);
-  const rows = spec.measureItems
-    .map((k) => {
-      const it = p.measurements[k];
-      const tag = it.source === 'recommended' ? '<span class="tag rec">推荐</span>' : '<span class="tag mes">实测</span>';
-      const rec = r1(p.reference[k]);
-      const changed = it.source === 'measured' || Number(it.value) !== Number(p.reference[k]);
-      const note = it.source === 'recommended' ? '置信 ' + (it.confidence * 100).toFixed(0) + '%' : '手工录入';
-      const role = required.has(k) ? '' : '<span class="tag" style="margin-left:4px">仅记录</span>';
-      return `<tr>
-        <td>${MEASURE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span></td>
-        <td style="width:96px"><input type="number" step="0.5" data-measure="${k}" value="${it.value}"></td>
-        <td>${tag}${role}</td>
-        <td style="color:var(--ink-3);font-size:11px">${note}
-          <div style="margin-top:3px">推荐 ${rec}
-            ${changed ? `<button class="btn ghost tiny" data-act="reset-measure" data-key="${k}" title="重置为推荐值 ${rec}" style="margin-left:6px">重置</button>` : ''}
-          </div>
-        </td>
-      </tr>`;
-    })
-    .join('');
-  const lengthHint = spec.measureItems.includes('BL') ? ` · 衣长按「${tierOf(p)}」档推荐（档位在建档里改）` : '';
+  const m = p?.meta ?? pendingMeta;
+  const styleKey = p?.styleKey ?? pendingStyle;
+  const spec = STYLES[styleKey] ?? STYLES[DEFAULT_STYLE];
+  const sizes = ['S', 'M', 'L'];
+  const hasLength = spec.measureItems.includes('BL');
+  const tierVal = p ? tierOf(p) : pendingTier ?? LENGTH_TIER_DEFAULT[m.sex] ?? '中长';
+  const tierHtml = hasLength
+    ? `<div class="field"><label>衣长档位</label><select data-tier>${Object.keys(LENGTH_TIERS)
+        .map((o) => `<option ${o === tierVal ? 'selected' : ''}>${o}</option>`)
+        .join('')}</select></div>`
+    : '';
+  const bodyHtml = `<div class="grid">
+    <div class="field"><label>身高 cm</label><input type="number" step="0.5" data-meta="height" value="${m.height}"></div>
+    <div class="field"><label>体重 kg</label><input type="number" step="0.5" data-meta="weight" value="${m.weight}"></div>
+    <div class="field"><label>分码</label>
+      <select data-meta="size">${sizes.map((s) => `<option ${m.size === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
+    </div>
+    ${tierHtml}
+  </div>`;
+  const actionHtml = p
+    ? `<div class="row">
+        <button class="btn ghost" data-act="refresh">重算参考值</button>
+        <span class="hint" style="margin:0">改基础信息即时生效，只重算「推荐」项</span>
+      </div>
+      <p class="hint">BMI ${p.meta.bmi} · 参考值置信度 ${(p.measurements.B.confidence * 100).toFixed(0)}%${hasLength ? ` · 衣长 ${r1(p.measurements.BL.value)}（${p.measurements.BL.source === 'recommended' ? '档位推荐' : '已实测'}）` : ''}。重算不覆盖已实测项（R1）。</p>`
+    : `<div class="row">
+        <button class="btn primary" data-act="create">建档并推算</button>
+        <span class="hint" style="margin:0">填写身高/体重/分码后建档，按「${esc(spec.label)}」生成参考量体表</span>
+      </div>`;
+  const measureHtml = !p
+    ? ''
+    : (() => {
+        const required = new Set(spec.required);
+        const rows = spec.measureItems
+          .map((k) => {
+            const it = p.measurements[k];
+            const tag = it.source === 'recommended' ? '<span class="tag rec">推荐</span>' : '<span class="tag mes">实测</span>';
+            const rec = r1(p.reference[k]);
+            const changed = it.source === 'measured' || Number(it.value) !== Number(p.reference[k]);
+            const note = it.source === 'recommended' ? '置信 ' + (it.confidence * 100).toFixed(0) + '%' : '手工录入';
+            const role = required.has(k) ? '' : '<span class="tag" style="margin-left:4px">仅记录</span>';
+            return `<tr>
+              <td>${MEASURE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span></td>
+              <td style="width:96px"><input type="number" step="0.5" data-measure="${k}" value="${it.value}"></td>
+              <td>${tag}${role}</td>
+              <td style="color:var(--ink-3);font-size:11px">${note}
+                <div style="margin-top:3px">推荐 ${rec}
+                  ${changed ? `<button class="btn ghost tiny" data-act="reset-measure" data-key="${k}" title="重置为推荐值 ${rec}" style="margin-left:6px">重置</button>` : ''}
+                </div>
+              </td>
+            </tr>`;
+          })
+          .join('');
+        const lengthHint = hasLength ? ` · 衣长按「${tierOf(p)}」档推荐（档位在建档里改）` : '';
+        return `<div style="margin-top:14px">
+          <table><thead><tr><th>部位</th><th>值 cm</th><th>来源</th><th>备注</th></tr></thead><tbody>${rows}</tbody></table>
+          <p class="hint">仅记录项参与存档与工艺单，不进本版公式${lengthHint}。</p>
+        </div>`;
+      })();
   return `<section class="step done">
-    <header><span class="n">2</span>量体 · ${esc(spec.label)}<span class="sub">只列本款式所需项，改过即记实测</span></header>
+    <header><span class="n">2</span>量体 · ${esc(spec.label)}<span class="sub">${p ? '只列本款式所需项，改过即记实测' : '填写基础信息后建档'}</span></header>
     <div class="body">
-      <table><thead><tr><th>部位</th><th>值 cm</th><th>来源</th><th>备注</th></tr></thead><tbody>${rows}</tbody></table>
-      <p class="hint">仅记录项参与存档与工艺单，不进本版公式${lengthHint}。</p>
+      ${bodyHtml}
+      ${actionHtml}
+      ${measureHtml}
     </div>
   </section>`;
 }
@@ -370,6 +518,7 @@ function step2(p) {
 /* ---- 步骤 3 ---- */
 function step3(p) {
   const spec = STYLES[p.styleKey] ?? STYLES[DEFAULT_STYLE];
+  const sp = p.styleParams[p.styleKey] ?? {};
   const rows = spec.easeItems
     .map((k) => {
       const meta = p.ease.meta?.[k] ?? {};
@@ -381,8 +530,13 @@ function step3(p) {
         ? `<span class="tag mes">调整</span> <span style="color:var(--ink-3);font-size:11px">${esc(meta.reason ?? '')}</span>`
         : `<span class="tag">基线</span>`;
       const rangeText = sug ? `建议 ${sug.min}~${sug.max}` : `${lo}~${hi}`;
+      const measureKey = EASE_MEASURE_KEY[k];
+      const net = measureKey ? p.measurements[measureKey]?.value : k === 'eC' ? sp.CF : undefined;
+      const netText = net === undefined || net === null || !Number.isFinite(Number(net)) ? '—' : r1(net);
+      const netTitle = measureKey ? '量体表数值，只读' : k === 'eC' ? '袖口围（款式参数，只读）' : '无对应净尺寸';
       return `<tr>
         <td>${EASE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span></td>
+        <td class="num" style="width:62px;color:var(--ink-2)" title="${netTitle}">${netText}</td>
         <td style="width:88px"><input type="number" step="0.5" data-ease="${k}" value="${p.ease.values[k]}"></td>
         <td style="width:76px;color:var(--ink-3);font-size:11px">${rangeText}</td>
         <td>${src}
@@ -396,7 +550,7 @@ function step3(p) {
   return `<section class="step done">
     <header><span class="n">3</span>放量 · ${esc(spec.label)}<span class="sub">只放围度，逐部位可调</span></header>
     <div class="body">
-      <table><thead><tr><th>部位</th><th>放量</th><th>建议 / 范围</th><th>来源</th></tr></thead><tbody>${rows}</tbody></table>
+      <table><thead><tr><th>部位</th><th class="num">量体</th><th>放量</th><th>建议 / 范围</th><th>来源</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="row">
         <span style="font-size:11px;color:var(--ink-3)">修改理由</span>
         <select data-ease-reason style="width:140px">${REASONS.map((r) => `<option ${r === easeReason ? 'selected' : ''}>${r}</option>`).join('')}</select>
@@ -570,18 +724,23 @@ document.addEventListener('click', (e) => {
   const p = cur();
   switch (act.dataset.act) {
     case 'new': {
-      const meta = { ...(readMeta(p) ?? { sex: 'female', height: 158, weight: 52, size: 'S' }), name: '', phone: '' };
+      const meta = { ...readMeta(p), name: '', phone: '' };
       if (p) pendingStyle = p.styleKey;
-      newProfile(meta, p?.tier);
+      try {
+        newProfile(meta, p ? p.tier : pendingTier);
+      } catch (err) {
+        alert(err.message);
+      }
       render();
       break;
     }
     case 'create': {
       const tierNode = document.querySelector('[data-tier]');
-      newProfile(
-        readMeta(null) ?? { sex: 'female', height: 158, weight: 52, size: 'S' },
-        tierNode ? tierNode.value : undefined
-      );
+      try {
+        newProfile({ ...pendingMeta, ...readMeta(null) }, tierNode ? tierNode.value : pendingTier);
+      } catch (err) {
+        alert(err.message);
+      }
       render();
       break;
     }
@@ -659,6 +818,33 @@ document.addEventListener('click', (e) => {
     case 'import':
       document.getElementById('importFile').click();
       break;
+    case 'add-image': {
+      uploadKind = act.dataset.kind;
+      const fileInput = document.getElementById('noteImageFile');
+      fileInput.value = '';
+      fileInput.click();
+      break;
+    }
+    case 'remove-image': {
+      const block = NOTE_BLOCKS.find((b) => b.kind === act.dataset.kind);
+      if (!block) break;
+      const target = p ? p.meta : pendingMeta;
+      const list = target[block.imgKey] ?? [];
+      const next = list.filter((img) => img.id !== act.dataset.id);
+      if (next.length === list.length) break;
+      target[block.imgKey] = next;
+      if (p) saveDb();
+      render();
+      break;
+    }
+    case 'view-image': {
+      const block = NOTE_BLOCKS.find((b) => b.kind === act.dataset.kind);
+      if (!block) break;
+      const target = p ? p.meta : pendingMeta;
+      const img = (target[block.imgKey] ?? []).find((x) => x.id === act.dataset.id);
+      if (img) showLightbox(img.dataUrl);
+      break;
+    }
     case 'show-snap':
       shownSnap = Number(act.dataset.i);
       renderPreview(p);
@@ -684,12 +870,15 @@ document.addEventListener('change', (e) => {
     return;
   }
   if (!p) {
-    // 建档前切性别：档位没手选过时跟着性别默认走
-    if (t.dataset.meta === 'sex' && pendingTier === null) {
-      const node = document.querySelector('[data-tier]');
-      if (node) node.value = LENGTH_TIER_DEFAULT[t.value] ?? '中长';
+    if (t.dataset.meta) {
+      pendingMeta[t.dataset.meta] = t.value;
+      // 建档前切性别：档位没手选过时跟着性别默认走
+      if (t.dataset.meta === 'sex' && pendingTier === null) {
+        const node = document.querySelector('[data-tier]');
+        if (node) node.value = LENGTH_TIER_DEFAULT[t.value] ?? '中长';
+      }
     }
-    return; // 其余项值留在 DOM，点「建档并推算」时统一读取
+    return;
   }
   if (t.dataset.measure) {
     setMeasure(p, t.dataset.measure, Number(t.value), '裁缝实测');
@@ -727,7 +916,7 @@ function readMeta(p) {
     const node = document.querySelector(`[data-meta="${name}"]`);
     return node ? node.value : fallback;
   };
-  const base = p?.meta ?? { sex: 'female', height: 158, weight: 52, size: 'S', name: '', phone: '' };
+  const base = p?.meta ?? pendingMeta;
   return {
     name: val('name', base.name ?? ''),
     phone: val('phone', base.phone ?? ''),
@@ -742,7 +931,17 @@ function readMeta(p) {
 document.addEventListener('input', (e) => {
   const t = e.target;
   const p = cur();
-  if (!p) return;
+  if (t.dataset.note) {
+    const target = p ? p.meta : pendingMeta;
+    target[t.dataset.note] = t.value;
+    if (p) saveNotesSoon();
+    return;
+  }
+  if (!p) {
+    // 建档前先把输入同步进草稿，避免切款式/重绘时丢失
+    if (t.dataset.meta) pendingMeta[t.dataset.meta] = t.value;
+    return;
+  }
   if (t.dataset.contact) {
     p.meta[t.dataset.contact] = t.value.trim();
     saveDb();
@@ -759,6 +958,57 @@ document.getElementById('importFile').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   e.target.value = '';
   if (file) await importJson(file);
+});
+
+document.getElementById('noteImageFile').addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files ?? []);
+  e.target.value = '';
+  const block = NOTE_BLOCKS.find((b) => b.kind === uploadKind);
+  if (!block || !files.length) return;
+  const p = cur();
+  const target = p ? p.meta : pendingMeta;
+  const prev = target[block.imgKey] ?? [];
+  const room = MAX_IMAGES - prev.length;
+  if (room <= 0) {
+    alert(`每类最多上传 ${MAX_IMAGES} 张图片`);
+    return;
+  }
+  const picked = files.filter((f) => f.type.startsWith('image/'));
+  if (!picked.length) {
+    alert('请选择图片文件');
+    return;
+  }
+  if (picked.length > room) alert(`每类最多 ${MAX_IMAGES} 张，已忽略多余的 ${picked.length - room} 张`);
+  const next = [...prev];
+  for (const file of picked.slice(0, room)) {
+    try {
+      const dataUrl = await compressImage(file);
+      next.push({
+        id: 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        name: file.name,
+        dataUrl,
+        at: nowIso(),
+      });
+    } catch (err) {
+      console.warn('图片处理失败', err);
+      alert(`图片「${file.name}」无法读取，已跳过`);
+    }
+  }
+  if (next.length === prev.length) return;
+  target[block.imgKey] = next;
+  if (p && !saveDb()) {
+    target[block.imgKey] = prev;
+    alert('本地存储空间不足，图片未保存。请删除部分图片或先导出备份。');
+  }
+  render();
+});
+
+document.getElementById('lightbox').addEventListener('click', (e) => {
+  e.currentTarget.hidden = true;
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.getElementById('lightbox').hidden = true;
 });
 
 /* 首次渲染 */
