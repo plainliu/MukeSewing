@@ -18,7 +18,12 @@
     <div class="layout">
       <aside class="sidebar">
         <div class="side-head">
-          人档案
+          客户量体档案
+          <button class="btn tiny" data-act="new-customer">＋ 新建</button>
+        </div>
+        <ul id="customerList" class="plist"></ul>
+        <div class="side-head" style="margin-top:16px">
+          成衣订单
           <button class="btn tiny" data-act="new">＋ 新建</button>
         </div>
         <ul id="profileList" class="plist"></ul>
@@ -35,7 +40,10 @@
       <main class="steps" id="steps"></main>
 
       <aside class="preview">
-        <div class="side-head">
+        <div class="side-head">人台预览</div>
+        <div id="mannequinBox" class="svgbox"><p class="empty">填入身体数据后显示人台</p></div>
+        <div id="mannequinLegend" class="mannequin-legend"></div>
+        <div class="side-head" style="margin-top:14px">
           纸样预览
           <a id="download" class="btn tiny ghost" hidden>下载 SVG</a>
         </div>

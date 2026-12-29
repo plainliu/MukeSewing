@@ -73,6 +73,7 @@ export function createProfile({ id, body, styleKey = DEFAULT_STYLE, tier }) {
   }
   return {
     personId: id,
+    customerId: null,
     styleKey,
     tier: tierKey,
     meta: {
@@ -84,6 +85,10 @@ export function createProfile({ id, body, styleKey = DEFAULT_STYLE, tier }) {
       designNote: typeof body.designNote === 'string' ? body.designNote : '',
       fabricImages: Array.isArray(body.fabricImages) ? body.fabricImages : [],
       designImages: Array.isArray(body.designImages) ? body.designImages : [],
+      bodyType: typeof body.bodyType === 'string' ? body.bodyType : '',
+      postureIssues: Array.isArray(body.postureIssues) ? [...body.postureIssues] : [],
+      bodyNote: typeof body.bodyNote === 'string' ? body.bodyNote : '',
+      bodyImages: Array.isArray(body.bodyImages) ? [...body.bodyImages] : [],
       bmi: r2(ref.meta.bmi),
     },
     measureVersion: 1,
@@ -417,7 +422,8 @@ export function sheetTables(profile, sheet) {
       headers: ['部位', '数值', '来源'],
       rows: spec.measureItems.map((k) => {
         const it = profile.measurements[k];
-        return [MEASURE_LABELS[k], fmt(it?.value), it?.source === 'measured' ? '实测' : '推荐'];
+        const source = it?.source === 'recommended' ? '推荐' : it?.source === 'customer' ? '客户档案' : '实测';
+        return [MEASURE_LABELS[k], fmt(it?.value), source];
       }),
     },
     {

@@ -168,6 +168,7 @@ tr.stale td { color: var(--ink-3); }
 /* ---------- 预览 ---------- */
 .svgbox { border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); padding: 6px; min-height: 160px; }
 .svgbox svg { display: block; width: 100%; height: auto; }
+.mannequin-legend { font-size: 11px; color: var(--ink-3); margin: 6px 2px 0; line-height: 1.6; }
 .empty { color: var(--ink-3); font-size: 12px; text-align: center; padding: 48px 0; margin: 0; }
 .snaps { margin-top: 12px; font-size: 11.5px; color: var(--ink-2); }
 .snaps div { padding: 4px 0; border-bottom: 1px dashed var(--line); display: flex; justify-content: space-between; gap: 8px; }

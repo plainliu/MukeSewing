@@ -4,6 +4,7 @@
  */
 import { DEFAULT_STYLE, FABRIC_WIDTH, LENGTH_TIER_DEFAULT } from '../engine/core/data.mjs';
 import { ensureProfileItems, migrateStyleIds } from '../engine/core/profile.mjs';
+import { ensureCustomerItems } from '../engine/core/customer.mjs';
 import { MANDARIN_JACKET_DEFAULTS } from '../engine/styles/mandarinJacket.mjs';
 import { MANDARIN_VEST_DEFAULTS } from '../engine/styles/mandarinVest.mjs';
 import { MAMIAN_SKIRT_DEFAULTS } from '../engine/styles/mamianSkirt.mjs';
@@ -18,33 +19,55 @@ export function prepareForExport(profile) {
   };
 }
 
-/** 包成单档案文件 */
-export function wrapProfile(profile) {
+/** 包成单档案文件（可选带上关联的客户量体档案） */
+export function wrapProfile(profile, customer = null) {
   return {
     ...FILE_FORMAT,
     kind: 'profile',
     exportedAt: new Date().toISOString(),
     profile: prepareForExport(profile),
+    ...(customer ? { customer } : {}),
   };
 }
 
-/** 包成全量备份文件 */
+/** 包成单个客户量体档案文件 */
+export function wrapCustomer(customer) {
+  return {
+    ...FILE_FORMAT,
+    kind: 'customer',
+    exportedAt: new Date().toISOString(),
+    customer,
+  };
+}
+
+/** 包成全量备份文件（成衣订单 + 客户量体档案） */
 export function wrapBackup(db) {
+  const customers = db.customers?.ids ?? [];
   return {
     ...FILE_FORMAT,
     kind: 'backup',
     exportedAt: new Date().toISOString(),
     ids: [...db.ids],
     profiles: db.ids.map((id) => prepareForExport(db.data[id])),
+    customers: customers.map((id) => db.customers.data[id]),
   };
 }
 
-/** 从任意合法形态里取出档案数组 */
+/** 从任意合法形态里取出成衣档案数组 */
 export function profilesFrom(data) {
   if (Array.isArray(data?.profiles)) return data.profiles;
   if (data?.profile) return [data.profile];
-  if (Array.isArray(data)) return data;
+  if (Array.isArray(data)) return data.filter((it) => it?.personId);
   if (data?.personId && data?.measurements) return [data];
+  return [];
+}
+
+/** 从任意合法形态里取出客户量体档案数组 */
+export function customersFrom(data) {
+  if (Array.isArray(data?.customers)) return data.customers;
+  if (data?.customer) return [data.customer];
+  if (Array.isArray(data)) return data.filter((it) => it?.customerId);
+  if (data?.customerId && data?.measurements) return [data];
   return [];
 }
 
@@ -55,10 +78,15 @@ export function ensureShape(profile) {
   if (!Array.isArray(p.revisions)) p.revisions = [];
   if (!Number.isFinite(p.measureVersion)) p.measureVersion = 1;
   if (!p.styleKey) p.styleKey = DEFAULT_STYLE;
+  if (!p.customerId) p.customerId = null;
   // 面料/设计思路备注与图片：旧档案或旧导出文件缺失时补空
   p.meta = p.meta ?? {};
-  for (const k of ['fabricNote', 'designNote']) if (typeof p.meta[k] !== 'string') p.meta[k] = '';
-  for (const k of ['fabricImages', 'designImages']) if (!Array.isArray(p.meta[k])) p.meta[k] = [];
+  for (const k of ['fabricNote', 'designNote', 'bodyType', 'bodyNote']) {
+    if (typeof p.meta[k] !== 'string') p.meta[k] = '';
+  }
+  for (const k of ['fabricImages', 'designImages', 'postureIssues', 'bodyImages']) {
+    if (!Array.isArray(p.meta[k])) p.meta[k] = [];
+  }
   const sex = p.meta?.sex ?? 'female';
   if (!p.tier) p.tier = LENGTH_TIER_DEFAULT[sex] ?? '中长';
   if (!p.styleParams) p.styleParams = {};
@@ -73,7 +101,7 @@ export function ensureShape(profile) {
   return p;
 }
 
-/** 同 id 已存在时给一个新 id，绝不覆盖已有客户档案 */
+/** 同 id 已存在时给一个新 id，绝不覆盖已有档案 */
 export function freshId(db, base) {
   let i = 2;
   let id = `${base}-${i}`;
@@ -82,6 +110,56 @@ export function freshId(db, base) {
     id = `${base}-${i}`;
   }
   return id;
+}
+
+/** 客户档案 id 冲突时改名，绝不覆盖已有客户 */
+export function freshCustomerId(db, base = 'c0001') {
+  db.customers = db.customers ?? { ids: [], data: {} };
+  if (!db.customers.data[base]) return base;
+  let i = 2;
+  let id = `${base}-${i}`;
+  while (db.customers.data[id]) {
+    i += 1;
+    id = `${base}-${i}`;
+  }
+  return id;
+}
+
+/** 补齐旧客户档案字段，使导入后能直接用 */
+export function ensureCustomerShape(raw) {
+  const c = ensureCustomerItems(structuredClone(raw));
+  if (!Array.isArray(c.revisions)) c.revisions = [];
+  return c;
+}
+
+/**
+ * 合并客户量体档案进当前库，id 冲突一律改名。
+ * 返回 { added, renamed, skipped, ids }
+ */
+export function mergeCustomers(db, incoming) {
+  db.customers = db.customers ?? { ids: [], data: {} };
+  const report = { added: 0, renamed: 0, skipped: 0, ids: [], map: {} };
+  for (const raw of incoming) {
+    if (!raw || !raw.measurements) {
+      report.skipped += 1;
+      continue;
+    }
+    const c = ensureCustomerShape(raw);
+    const oldId = c.customerId || 'c0000';
+    let id = oldId;
+    if (db.customers.data[id]) {
+      id = freshCustomerId(db, id);
+      c.customerId = id;
+      report.renamed += 1;
+    } else {
+      report.added += 1;
+    }
+    db.customers.data[id] = c;
+    if (!db.customers.ids.includes(id)) db.customers.ids.push(id);
+    report.ids.push(id);
+    report.map[oldId] = id;
+  }
+  return report;
 }
 
 /**

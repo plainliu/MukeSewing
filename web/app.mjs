@@ -22,7 +22,29 @@ import { draftMandarinJacket, MANDARIN_JACKET_DEFAULTS } from '../engine/styles/
 import { draftMandarinVest, MANDARIN_VEST_DEFAULTS } from '../engine/styles/mandarinVest.mjs';
 import { draftMamianSkirt, MAMIAN_SKIRT_DEFAULTS } from '../engine/styles/mamianSkirt.mjs';
 import { renderSheet } from '../engine/core/svg.mjs';
-import { profilesFrom, mergeProfiles, copyAsNewOrder, wrapProfile, wrapBackup, ensureShape } from './importer.mjs';
+import { recommend } from '../engine/core/measure.mjs';
+import { mannequinSvg } from '../engine/core/mannequin.mjs';
+import {
+  createCustomer,
+  setCustomerMeta,
+  setCustomerMeasure,
+  resetCustomerMeasure,
+  applyCustomerToProfile,
+  pushProfileToCustomer,
+  customerFromProfile,
+} from '../engine/core/customer.mjs';
+import {
+  profilesFrom,
+  mergeProfiles,
+  copyAsNewOrder,
+  wrapProfile,
+  wrapCustomer,
+  wrapBackup,
+  ensureShape,
+  customersFrom,
+  mergeCustomers,
+  ensureCustomerShape,
+} from './importer.mjs';
 import {
   BODY_LIMITS,
   DEFAULT_STYLE,
@@ -54,8 +76,22 @@ const DEFAULT_META = {
   designNote: '',
   fabricImages: [],
   designImages: [],
+  bodyType: '',
+  postureIssues: [],
+  bodyNote: '',
+  bodyImages: [],
 };
-const defaultMeta = () => ({ ...DEFAULT_META, fabricImages: [], designImages: [] });
+const defaultMeta = () => ({
+  ...DEFAULT_META,
+  fabricImages: [],
+  designImages: [],
+  postureIssues: [],
+  bodyImages: [],
+});
+
+/** 体型与体态预设标签，制衣时据此调整版型与放量 */
+const BODY_TYPES = ['偏瘦', '匀称', '偏胖', '肥胖'];
+const BODY_TAGS = ['骨盆前倾', '驼背', '含胸', '圆肩', '高低肩', '溜肩', '颈部前倾', '腹部突出', '臀型偏平'];
 
 /** 放量项对应的净尺寸来源：量体项 key；袖口围取款式参数 CF，重叠无对应净尺寸 */
 const EASE_MEASURE_KEY = { eB: 'B', eN: 'N', eA: 'A', eAH: 'AH', eUA: 'UA', eS: 'S', eW: 'W' };
@@ -82,11 +118,17 @@ const NOTE_BLOCKS = [
   },
 ];
 
+/** 客户身体图片与描述块（仅客户量体档案使用） */
+const BODY_BLOCK = { kind: 'body', title: '身体图片', noteKey: 'bodyNote', imgKey: 'bodyImages' };
+const blockFor = (kind) => NOTE_BLOCKS.find((b) => b.kind === kind) ?? (kind === 'body' ? BODY_BLOCK : null);
+
 let db = loadDb();
 let curId = db.ids[0] ?? null;
+let curCustomerId = null; // 非空时主区域显示客户量体档案
 let pendingStyle = DEFAULT_STYLE; // 建档前的款式选择
 let pendingTier = null; // 建档前的衣长档位；null 表示跟着性别默认走
 let pendingMeta = defaultMeta(); // 建档前的表单草稿，切款式/重绘不丢输入
+let pendingCustomerId = null; // 建档前从客户档案取数的客户 id
 let easeReason = REASONS[0];
 let shownSnap = 0;
 let uploadKind = null; // 当前触发文件选择的图片类别（fabric / design）
@@ -108,6 +150,13 @@ function loadDb() {
   stored.data = stored.data ?? {};
   for (const id of Object.keys(stored.data)) {
     stored.data[id] = ensureShape(stored.data[id]);
+  }
+  // 客户量体档案：旧库没有该字段时补空
+  stored.customers = stored.customers ?? { ids: [], data: {} };
+  stored.customers.data = stored.customers.data ?? {};
+  stored.customers.ids = (stored.customers.ids ?? []).filter((id) => stored.customers.data?.[id]);
+  for (const id of Object.keys(stored.customers.data)) {
+    stored.customers.data[id] = ensureCustomerShape(stored.customers.data[id]);
   }
   return stored;
 }
@@ -136,8 +185,16 @@ window.addEventListener('beforeunload', () => {
   if (noteSaveTimer) saveDb();
 });
 const cur = () => (curId ? db.data[curId] : null);
+const curCustomer = () => (curCustomerId ? db.customers.data[curCustomerId] : null);
 const styleLabel = (styleKey) => STYLES[styleKey]?.label ?? STYLES[DEFAULT_STYLE].label;
 const garmentNameOf = (p) => p?.meta?.garmentName || styleLabel(p?.styleKey ?? pendingStyle);
+const customerNameOf = (c) => c?.meta?.name || c?.customerId || '未命名';
+const bodyFieldsFrom = (c) => ({
+  bodyType: c?.meta?.bodyType ?? '',
+  postureIssues: Array.isArray(c?.meta?.postureIssues) ? [...c.meta.postureIssues] : [],
+  bodyNote: c?.meta?.bodyNote ?? '',
+  bodyImages: Array.isArray(c?.meta?.bodyImages) ? [...c.meta.bodyImages] : [],
+});
 
 function download(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json;charset=utf-8' }));
@@ -192,18 +249,32 @@ async function importJson(file) {
     return;
   }
   const incoming = profilesFrom(data);
-  if (!incoming.length) {
+  const incomingCustomers = customersFrom(data);
+  if (!incoming.length && !incomingCustomers.length) {
     alert('文件里没有可识别的档案（需要 MukeSewing 导出的 JSON）');
     return;
+  }
+  const reportC = mergeCustomers(db, incomingCustomers);
+  // 客户档案重名改号后，订单里的关联 id 要跟着映射；文件里没带的关联一律解除，避免错连
+  for (const p of incoming) {
+    if (!p) continue;
+    if (p.customerId && reportC.map[p.customerId]) p.customerId = reportC.map[p.customerId];
+    else if (p.customerId) p.customerId = null;
   }
   const report = mergeProfiles(db, incoming);
   if (report.ids.length) {
     curId = report.ids[report.ids.length - 1];
+    curCustomerId = null;
     shownSnap = 0;
-    saveDb();
-    render();
+  } else if (reportC.ids.length) {
+    curCustomerId = reportC.ids[reportC.ids.length - 1];
   }
-  alert(`导入完成：新增 ${report.added}，重名改号 ${report.renamed}，跳过 ${report.skipped}`);
+  saveDb();
+  render();
+  alert(
+    `导入完成：成衣订单 新增 ${report.added}、重名改号 ${report.renamed}、跳过 ${report.skipped}；` +
+      `客户档案 新增 ${reportC.added}、重名改号 ${reportC.renamed}、跳过 ${reportC.skipped}`
+  );
 }
 
 const measureOf = (p) =>
@@ -224,7 +295,28 @@ function nextProfileId() {
   return 'p' + String(n).padStart(4, '0');
 }
 
-function newProfile(meta, tier) {
+/** 取已有 cXXXX 的最大序号 +1 */
+function nextCustomerId() {
+  const max = db.customers.ids.reduce((m, id) => {
+    const hit = /^c(\d+)$/.exec(id);
+    return hit ? Math.max(m, Number(hit[1])) : m;
+  }, 0);
+  let n = max + 1;
+  while (db.customers.data['c' + String(n).padStart(4, '0')]) n += 1;
+  return 'c' + String(n).padStart(4, '0');
+}
+
+function newCustomer() {
+  const id = nextCustomerId();
+  const c = createCustomer({ id, body: { sex: 'female', height: 158, weight: 52, size: 'S' } });
+  db.customers.ids.push(id);
+  db.customers.data[id] = c;
+  curCustomerId = id;
+  saveDb();
+  return c;
+}
+
+function newProfile(meta, tier, customer = null) {
   const id = nextProfileId();
   const p = createProfile({ id, body: meta, styleKey: pendingStyle, tier: tier || undefined });
   p.styleParams = {
@@ -232,11 +324,14 @@ function newProfile(meta, tier) {
     mandarinVest: { ...MANDARIN_VEST_DEFAULTS },
     mamianSkirt: { ...MAMIAN_SKIRT_DEFAULTS, fabric: FABRIC_WIDTH },
   };
+  if (customer) applyCustomerToProfile(p, customer, { syncMeta: false });
   db.ids.push(id);
   db.data[id] = p;
   curId = id;
+  curCustomerId = null;
   pendingMeta = defaultMeta();
   pendingTier = null;
+  pendingCustomerId = null;
   saveDb();
   return p;
 }
@@ -314,13 +409,159 @@ function draftCurrent() {
 /* ---------------- 渲染 ---------------- */
 
 function render() {
-  const p = cur();
+  const c = curCustomer();
+  const p = c ? null : cur();
+  renderCustomerList(c);
   renderList(p);
-  const html = [step1(p), step2(p)];
-  if (p) html.push(step3(p), step4(p), step5(p));
-  document.getElementById('steps').innerHTML = html.join('');
-  renderBadge(p);
+  if (c) {
+    document.getElementById('steps').innerHTML = customerView(c);
+  } else {
+    const html = [step1(p), step2(p)];
+    if (p) html.push(step3(p), step4(p), step5(p));
+    document.getElementById('steps').innerHTML = html.join('');
+  }
+  renderBadge(p, c);
+  renderMannequin();
   renderPreview(p);
+}
+
+/** 量体表 → key: 数值 */
+function measureValuesOf(measurements = {}) {
+  return Object.fromEntries(
+    Object.keys(MEASURE_LABELS).map((k) => [k, Number(measurements[k]?.value ?? measurements[k])])
+  );
+}
+
+/** 用当前预览 meta 重算「推荐」量体项，让身高/体重/性别/分码的改动也实时反映到人台 */
+function fillRecommendedValues(meta, measurements, values, tier) {
+  const ref = recommend(
+    {
+      sex: meta.sex || 'female',
+      height: Number(meta.height),
+      weight: Number(meta.weight),
+      size: meta.size || 'S',
+    },
+    tier
+  );
+  for (const k of Object.keys(MEASURE_LABELS)) {
+    const src = measurements?.[k]?.source;
+    if (!src || src === 'recommended') values[k] = Number(ref[k]);
+  }
+}
+
+/** 把正在输入、尚未提交的基础信息叠加进人台预览 */
+function overlayMannequinMeta(meta, mode) {
+  const readNum = (sel, apply) => {
+    const node = document.querySelector(sel);
+    if (!node || node.value === '') return;
+    const v = Number(node.value);
+    if (Number.isFinite(v)) apply(v);
+  };
+  if (mode === 'customer') {
+    readNum('[data-customer-meta="height"]', (v) => (meta.height = v));
+    readNum('[data-customer-meta="weight"]', (v) => (meta.weight = v));
+    const sexNode = document.querySelector('[data-customer-meta="sex"]');
+    if (sexNode) meta.sex = sexNode.value;
+    const sizeNode = document.querySelector('[data-customer-meta="size"]');
+    if (sizeNode) meta.size = sizeNode.value;
+    return;
+  }
+  const sexNode = document.querySelector('[data-meta="sex"]');
+  if (sexNode) meta.sex = sexNode.value;
+  const sizeNode = document.querySelector('[data-meta="size"]');
+  if (sizeNode) meta.size = sizeNode.value;
+  readNum('[data-meta="height"]', (v) => (meta.height = v));
+  readNum('[data-meta="weight"]', (v) => (meta.weight = v));
+}
+
+/** 把正在输入、尚未提交的量体数值叠加进人台预览 */
+function overlayMannequinMeasure(values, mode) {
+  const sel = mode === 'customer' ? '[data-customer-measure]' : '[data-measure]';
+  for (const node of document.querySelectorAll(sel)) {
+    if (node.value === '') continue;
+    const v = Number(node.value);
+    if (!Number.isFinite(v)) continue;
+    const key = mode === 'customer' ? node.dataset.customerMeasure : node.dataset.measure;
+    values[key] = v;
+  }
+}
+
+/** 人台预览：客户档案 / 成衣订单 / 建档草稿都按当前数据实时生成 */
+function renderMannequin() {
+  const box = document.getElementById('mannequinBox');
+  const legend = document.getElementById('mannequinLegend');
+  if (!box) return;
+  const c = curCustomer();
+  const p = c ? null : cur();
+  try {
+    let meta;
+    let values;
+    if (c) {
+      meta = { ...c.meta };
+      values = measureValuesOf(c.measurements);
+      overlayMannequinMeta(meta, 'customer');
+      fillRecommendedValues(meta, c.measurements, values, LENGTH_TIER_DEFAULT[meta.sex] ?? '中长');
+      overlayMannequinMeasure(values, 'customer');
+    } else if (p) {
+      meta = { ...p.meta };
+      values = measureValuesOf(p.measurements);
+      overlayMannequinMeta(meta, 'order');
+      fillRecommendedValues(meta, p.measurements, values, p.tier);
+      overlayMannequinMeasure(values, 'order');
+    } else {
+      meta = { ...pendingMeta };
+      overlayMannequinMeta(meta, 'draft');
+      const pc = pendingCustomerId ? db.customers.data[pendingCustomerId] : null;
+      const stored = pc ? pc.measurements : null;
+      values = pc ? measureValuesOf(stored) : {};
+      fillRecommendedValues(meta, stored, values, pendingTier ?? LENGTH_TIER_DEFAULT[meta.sex] ?? '中长');
+    }
+    box.innerHTML = mannequinSvg({ meta, measurements: values });
+    legend.textContent = `${meta.sex === 'male' ? '男' : '女'} · 身高 ${r1(meta.height)}cm · 胸围 ${r1(values.B)} · 腰围 ${r1(values.W)} · 腹围 ${r1(values.A)} · 肩宽 ${r1(values.S)} · 领围 ${r1(values.N)}`;
+  } catch {
+    box.innerHTML = '<p class="empty">填入有效身体数据后显示人台</p>';
+    legend.textContent = '';
+  }
+}
+
+const MANNEQUIN_SELECTOR =
+  '[data-measure], [data-customer-measure], [data-meta="height"], [data-meta="weight"], [data-meta="size"], [data-meta="sex"], [data-customer-meta="height"], [data-customer-meta="weight"], [data-customer-meta="size"], [data-customer-meta="sex"]';
+document.addEventListener(
+  'input',
+  (e) => {
+    if (e.target.matches?.(MANNEQUIN_SELECTOR)) renderMannequin();
+  },
+  true
+);
+document.addEventListener(
+  'change',
+  (e) => {
+    if (e.target.matches?.(MANNEQUIN_SELECTOR)) renderMannequin();
+  },
+  true
+);
+
+function renderCustomerList(activeC) {
+  const ul = document.getElementById('customerList');
+  ul.innerHTML = db.customers.ids
+    .map((id) => {
+      const c = db.customers.data[id];
+      const on = activeC?.customerId === id ? 'on' : '';
+      const measured = Object.values(c.measurements).filter((m) => m.source !== 'recommended').length;
+      const orders = db.ids.filter((pid) => db.data[pid].customerId === id).length;
+      const bits = [
+        `${SEX_CN[c.meta.sex] ?? ''} ${c.meta.height}cm ${c.meta.weight}kg ${c.meta.size}`,
+        `实测 ${measured} 项`,
+        orders ? `${orders} 单` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return `<li data-id="${id}" class="${on}">
+        <span><span class="ptitle">${esc(customerNameOf(c))}</span><br><span class="pmeta">${bits}</span></span>
+        <span class="del" data-act="del-customer" data-id="${id}">✕</span>
+      </li>`;
+    })
+    .join('');
 }
 
 function renderList(p) {
@@ -328,11 +569,12 @@ function renderList(p) {
   ul.innerHTML = db.ids
     .map((id) => {
       const it = db.data[id];
-      const on = id === curId ? 'on' : '';
+      const on = id === curId && !curCustomerId ? 'on' : '';
       const fullName = [it.meta.name, garmentNameOf(it)].filter(Boolean).join('-');
       const title = fullName ? esc(fullName) : `<span class="pid">${id}</span>`;
       const bits = [
         it.meta.name ? id : '',
+        it.customerId ? '客户 ' + it.customerId : '',
         it.originId ? '← ' + it.originId : '',
         `${SEX_CN[it.meta.sex] ?? ''} ${it.meta.height}cm ${it.meta.weight}kg ${it.meta.size}`,
       ]
@@ -346,8 +588,13 @@ function renderList(p) {
     .join('');
 }
 
-function renderBadge(p) {
+function renderBadge(p, c) {
   const b = document.getElementById('gateBadge');
+  if (c) {
+    b.className = 'badge idle';
+    b.textContent = '客户档案';
+    return;
+  }
   if (!p) {
     b.className = 'badge idle';
     b.textContent = '未建档';
@@ -423,6 +670,131 @@ function notesHtml(m) {
   return `<div class="note-cards">${cards}</div>`;
 }
 
+/** 图片缩略图：资料卡与身体描述模块共用，只读时不显示删除按钮 */
+function imageThumbsHtml(images, kind, readOnly = false) {
+  return (images ?? [])
+    .map(
+      (img) =>
+        `<div class="thumb" data-act="view-image" data-kind="${kind}" data-id="${esc(img.id)}" title="${esc(img.name ?? '')}">
+           <img src="${img.dataUrl}" alt="${esc(img.name ?? '')}">
+           ${readOnly ? '' : `<button class="thumb-del" data-act="remove-image" data-kind="${kind}" data-id="${esc(img.id)}" title="删除">✕</button>`}
+         </div>`
+    )
+    .join('');
+}
+
+/** 订单量体步骤里的身体特征提示（来自客户档案） */
+function bodySummaryHtml(m) {
+  const postures = Array.isArray(m.postureIssues) ? m.postureIssues : [];
+  const images = Array.isArray(m.bodyImages) ? m.bodyImages : [];
+  if (!m.bodyType && !postures.length && !m.bodyNote && !images.length) return '';
+  const tags = [
+    m.bodyType ? `<span class="tag mes">体型：${esc(m.bodyType)}</span>` : '',
+    ...postures.map((t) => `<span class="tag" style="margin-left:4px">${esc(t)}</span>`),
+  ]
+    .filter(Boolean)
+    .join('');
+  return `<div class="note-card" style="margin-bottom:12px">
+    <div class="note-head"><span>身体特征与制衣调整</span><span>${images.length ? images.length + ' 张图片' : ''}</span></div>
+    ${tags ? `<div>${tags}</div>` : ''}
+    ${m.bodyNote ? `<p style="margin:0;white-space:pre-wrap">${esc(m.bodyNote)}</p>` : ''}
+    ${images.length ? `<div class="thumbs">${imageThumbsHtml(images, 'body', true)}</div>` : ''}
+  </div>`;
+}
+
+/* ---- 客户量体档案 ---- */
+function customerView(c) {
+  const m = c.meta;
+  const sizes = ['S', 'M', 'L'];
+  const postures = Array.isArray(m.postureIssues) ? m.postureIssues : [];
+  const bodyImages = Array.isArray(m.bodyImages) ? m.bodyImages : [];
+  const rows = Object.keys(MEASURE_LABELS)
+    .map((k) => {
+      const it = c.measurements[k];
+      const rec = r1(c.reference[k]);
+      const measured = it.source !== 'recommended';
+      const tag = measured ? '<span class="tag mes">实测</span>' : '<span class="tag rec">推荐</span>';
+      const note = measured ? '客户实测' : '置信 ' + (it.confidence * 100).toFixed(0) + '%';
+      return `<tr>
+        <td>${MEASURE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span></td>
+        <td style="width:96px"><input type="number" step="0.5" data-customer-measure="${k}" value="${it.value}"></td>
+        <td>${tag}</td>
+        <td style="color:var(--ink-3);font-size:11px">${note}
+          <div style="margin-top:3px">推荐 ${rec}
+            ${measured ? `<button class="btn ghost tiny" data-act="reset-customer-measure" data-key="${k}" title="重置为推荐值 ${rec}" style="margin-left:6px">重置</button>` : ''}
+          </div>
+        </td>
+      </tr>`;
+    })
+    .join('');
+  const orders = db.ids.filter((id) => db.data[id]?.customerId === c.customerId);
+  const orderHtml = orders.length
+    ? `<ul class="plist">${orders
+        .map((id) => {
+          const p = db.data[id];
+          const title = [p.meta.name, garmentNameOf(p)].filter(Boolean).join('-') || id;
+          return `<li data-open-order="${id}">
+            <span><span class="ptitle">${esc(title)}</span><br><span class="pmeta">${id} · ${esc(styleLabel(p.styleKey))}</span></span>
+          </li>`;
+        })
+        .join('')}</ul>`
+    : '<p class="hint" style="margin:4px 0 0">还没有关联订单</p>';
+  return `<section class="step done">
+    <header><span class="n">客</span>客户量体档案 · ${esc(customerNameOf(c))}<span class="sub">最全身体数据，供多件成衣取用</span></header>
+    <div class="body">
+      <div class="grid">
+        <div class="field"><label>姓名</label><input type="text" data-customer-meta="name" value="${esc(m.name ?? '')}" placeholder="客户姓名"></div>
+        <div class="field"><label>联系方式</label><input type="text" data-customer-meta="phone" value="${esc(m.phone ?? '')}" placeholder="电话 / 微信"></div>
+        <div class="field"><label>性别</label>
+          <select data-customer-meta="sex">
+            <option value="female" ${m.sex === 'female' ? 'selected' : ''}>女</option>
+            <option value="male" ${m.sex === 'male' ? 'selected' : ''}>男</option>
+          </select>
+        </div>
+        <div class="field"><label>身高 cm</label><input type="number" step="0.5" data-customer-meta="height" value="${m.height}"></div>
+        <div class="field"><label>体重 kg</label><input type="number" step="0.5" data-customer-meta="weight" value="${m.weight}"></div>
+        <div class="field"><label>分码</label>
+          <select data-customer-meta="size">${sizes.map((s) => `<option ${m.size === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
+        </div>
+      </div>
+      <p class="hint">BMI ${m.bmi} · 改基础信息只重算「推荐」项，已实测项不动。订单可从这里取数，也可回写更新。</p>
+      <div class="note-card" style="margin-top:12px">
+        <div class="note-head"><span>身体图片与描述</span><span>${bodyImages.length}/${MAX_IMAGES} 张</span></div>
+        <div class="grid">
+          <div class="field"><label>体型</label>
+            <select data-customer-meta="bodyType">
+              <option value="" ${!m.bodyType ? 'selected' : ''}>未填写</option>
+              ${BODY_TYPES.map((t) => `<option ${m.bodyType === t ? 'selected' : ''}>${t}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="field"><label>体态 / 体型特征（可多选）</label>
+          <div class="chips">${BODY_TAGS.map((t) => `<span class="chip ${postures.includes(t) ? 'on' : ''}" data-body-tag="${t}">${t}</span>`).join('')}</div>
+        </div>
+        <textarea data-customer-meta="bodyNote" rows="3" placeholder="身体描述：骨盆前倾、驼背、胖瘦、肩型、腹部/臀部特征等，以及制衣时需要注意的调整">${esc(m.bodyNote ?? '')}</textarea>
+        <div class="thumbs">${imageThumbsHtml(bodyImages, 'body')}${
+          bodyImages.length < MAX_IMAGES
+            ? `<button class="thumb-add" data-act="add-image" data-kind="body">＋<span>身体图片</span></button>`
+            : ''
+        }</div>
+        <p class="hint" style="margin:0">身体图片自动压缩后存本机；制衣时据此调整版型与放量</p>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary" data-act="new-order-for-customer">为这位客户新建订单</button>
+        <span class="hint" style="margin:0">新订单自动带入已实测的身体数据</span>
+      </div>
+      <div style="margin-top:14px">
+        <div class="side-head" style="margin-bottom:6px">身体数据（全部量体项）<span style="font-weight:400;color:var(--ink-3)">实测项会带入订单</span></div>
+        <table><thead><tr><th>部位</th><th>值 cm</th><th>来源</th><th>备注</th></tr></thead><tbody>${rows}</tbody></table>
+      </div>
+      <div style="margin-top:14px">
+        <div class="side-head" style="margin-bottom:6px">关联成衣订单</div>
+        ${orderHtml}
+      </div>
+    </div>
+  </section>`;
+}
+
 /* ---- 步骤 1 ---- */
 function step1(p) {
   const m = p?.meta ?? pendingMeta;
@@ -432,9 +804,41 @@ function step1(p) {
     .join('');
   // 已有档案时联系方式即时生效（不触发表格重算）；建档时随表单一起提交
   const attr = (f) => (p ? `data-contact="${f}"` : `data-meta="${f}"`);
+  const linkedId = p ? p.customerId ?? '' : pendingCustomerId ?? '';
+  const customerOpts = [
+    `<option value="">${p ? '不关联（独立订单）' : '手动填写（不关联客户档案）'}</option>`,
+    ...db.customers.ids.map((id) => {
+      const c = db.customers.data[id];
+      return `<option value="${id}" ${id === linkedId ? 'selected' : ''}>${esc(customerNameOf(c))} · ${id}</option>`;
+    }),
+  ].join('');
+  const customerActions = p
+    ? p.customerId
+      ? `<button class="btn ghost tiny" data-act="pull-customer">从客户档案重新填入</button>
+         <button class="btn ghost tiny" data-act="push-customer">回写客户档案</button>`
+      : `<button class="btn ghost tiny" data-act="save-customer">存为客户档案</button>`
+    : '';
+  const linkedNote =
+    p && p.customerId && !db.customers.data[p.customerId]
+      ? '<span class="tag err">关联的客户档案本机已不存在</span>'
+      : '';
   return `<section class="step done">
     <header><span class="n">1</span>建档 · 客户与款式<span class="sub">先定款式，再填量体</span></header>
     <div class="body">
+      <div class="field" style="margin-bottom:10px"><label>客户量体档案</label>
+        <div class="row" style="margin:0;flex-wrap:wrap">
+          <select data-customer-select style="max-width:240px">${customerOpts}</select>
+          ${customerActions}
+          ${linkedNote}
+        </div>
+        <p class="hint" style="margin:4px 0 0">${
+          p
+            ? p.customerId
+              ? '已关联客户档案：已实测项取自客户档案（来源记为「客户档案」），改完可回写更新档案'
+              : '可选客户档案带入已实测数据，也可保持独立手动填写'
+            : '选择客户档案会带入基础信息与已实测数据；不选则和以前一样手动填写'
+        }</p>
+      </div>
       <div class="grid">
         <div class="field"><label>姓名</label><input type="text" ${attr('name')} value="${esc(m.name ?? '')}" placeholder="客户姓名"></div>
         <div class="field"><label>联系方式</label><input type="text" ${attr('phone')} value="${esc(m.phone ?? '')}" placeholder="电话 / 微信"></div>
@@ -491,10 +895,20 @@ function step2(p) {
         const rows = spec.measureItems
           .map((k) => {
             const it = p.measurements[k];
-            const tag = it.source === 'recommended' ? '<span class="tag rec">推荐</span>' : '<span class="tag mes">实测</span>';
+            const tag =
+              it.source === 'recommended'
+                ? '<span class="tag rec">推荐</span>'
+                : it.source === 'customer'
+                  ? '<span class="tag mes">客户档案</span>'
+                  : '<span class="tag mes">实测</span>';
             const rec = r1(p.reference[k]);
-            const changed = it.source === 'measured' || Number(it.value) !== Number(p.reference[k]);
-            const note = it.source === 'recommended' ? '置信 ' + (it.confidence * 100).toFixed(0) + '%' : '手工录入';
+            const changed = it.source !== 'recommended' || Number(it.value) !== Number(p.reference[k]);
+            const note =
+              it.source === 'recommended'
+                ? '置信 ' + (it.confidence * 100).toFixed(0) + '%'
+                : it.source === 'customer'
+                  ? '取自客户档案'
+                  : '手工录入';
             const role = required.has(k) ? '' : '<span class="tag" style="margin-left:4px">仅记录</span>';
             return `<tr>
               <td>${MEASURE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span></td>
@@ -517,6 +931,7 @@ function step2(p) {
   return `<section class="step done">
     <header><span class="n">2</span>量体 · ${esc(spec.label)}<span class="sub">${p ? '只列本款式所需项，改过即记实测' : '填写基础信息后建档'}</span></header>
     <div class="body">
+      ${p ? bodySummaryHtml(p.meta) : ''}
       ${bodyHtml}
       ${actionHtml}
       ${measureHtml}
@@ -712,16 +1127,60 @@ document.addEventListener('click', (e) => {
     render();
     return;
   }
-  const li = e.target.closest('.plist li');
+  const delC = e.target.closest('[data-act="del-customer"]');
+  if (delC) {
+    const id = delC.dataset.id;
+    const linked = db.ids.filter((pid) => db.data[pid].customerId === id).length;
+    const tip = linked
+      ? `删除客户档案 ${id}？有 ${linked} 件订单关联，订单内已填入的数据会保留，但会解除关联。`
+      : `删除客户档案 ${id}？`;
+    if (!confirm(tip)) return;
+    for (const pid of db.ids) {
+      if (db.data[pid].customerId === id) db.data[pid].customerId = null;
+    }
+    db.customers.ids = db.customers.ids.filter((x) => x !== id);
+    delete db.customers.data[id];
+    if (curCustomerId === id) curCustomerId = db.customers.ids[0] ?? null;
+    saveDb();
+    render();
+    return;
+  }
+  const cli = e.target.closest('#customerList li');
+  if (cli) {
+    curCustomerId = cli.dataset.id;
+    render();
+    return;
+  }
+  const openOrder = e.target.closest('[data-open-order]');
+  if (openOrder) {
+    curId = openOrder.dataset.openOrder;
+    curCustomerId = null;
+    shownSnap = 0;
+    render();
+    return;
+  }
+  const li = e.target.closest('#profileList li');
   if (li) {
     curId = li.dataset.id;
+    curCustomerId = null;
     shownSnap = 0;
+    render();
+    return;
+  }
+  const bodyTag = e.target.closest('.chip[data-body-tag]');
+  if (bodyTag) {
+    const c = curCustomer();
+    if (!c) return;
+    const tag = bodyTag.dataset.bodyTag;
+    const list = Array.isArray(c.meta.postureIssues) ? c.meta.postureIssues : [];
+    c.meta.postureIssues = list.includes(tag) ? list.filter((x) => x !== tag) : [...list, tag];
+    saveDb();
     render();
     return;
   }
   const chipStyle = e.target.closest('.chip[data-style-key]');
   if (chipStyle) {
-    const p = cur();
+    const p = curCustomer() ? null : cur();
     const key = chipStyle.dataset.styleKey;
     if (p) {
       if (p.styleKey !== key) {
@@ -748,26 +1207,99 @@ document.addEventListener('click', (e) => {
   }
   const act = e.target.closest('[data-act]');
   if (!act) return;
-  const p = cur();
+  const p = curCustomer() ? null : cur();
+  const c = curCustomer();
   switch (act.dataset.act) {
     case 'new': {
-      const meta = { ...readMeta(p), name: '', phone: '' };
-      if (p) pendingStyle = p.styleKey;
+      const prev = curCustomer() ? null : cur();
+      if (prev) pendingStyle = prev.styleKey;
+      curId = null;
+      curCustomerId = null;
+      pendingMeta = defaultMeta();
+      pendingTier = null;
+      pendingCustomerId = null;
+      render();
+      break;
+    }
+    case 'new-customer': {
+      newCustomer();
+      render();
+      break;
+    }
+    case 'new-order-for-customer': {
+      if (!c) break;
+      curId = null;
+      curCustomerId = null;
+      pendingMeta = defaultMeta();
+      Object.assign(pendingMeta, {
+        name: c.meta.name ?? '',
+        phone: c.meta.phone ?? '',
+        sex: c.meta.sex,
+        height: c.meta.height,
+        weight: c.meta.weight,
+        size: c.meta.size,
+        garmentName: styleLabel(pendingStyle),
+        ...bodyFieldsFrom(c),
+      });
+      pendingTier = null;
+      pendingCustomerId = c.customerId;
+      render();
+      break;
+    }
+    case 'create': {
+      const tierNode = document.querySelector('[data-tier]');
+      const customer = pendingCustomerId ? db.customers.data[pendingCustomerId] : null;
       try {
-        newProfile(meta, p ? p.tier : pendingTier);
+        newProfile({ ...pendingMeta, ...readMeta(null) }, tierNode ? tierNode.value : pendingTier, customer);
       } catch (err) {
         alert(err.message);
       }
       render();
       break;
     }
-    case 'create': {
-      const tierNode = document.querySelector('[data-tier]');
-      try {
-        newProfile({ ...pendingMeta, ...readMeta(null) }, tierNode ? tierNode.value : pendingTier);
-      } catch (err) {
-        alert(err.message);
+    case 'pull-customer': {
+      if (!p) break;
+      const pc = db.customers.data[p.customerId];
+      if (!pc) {
+        alert('关联的客户档案本机已不存在，无法重新填入');
+        break;
       }
+      if (p.cutSheet && !confirm('从客户档案重新填入会使当前裁剪数据表作废，继续？')) break;
+      applyCustomerToProfile(p, pc);
+      saveDb();
+      render();
+      break;
+    }
+    case 'push-customer': {
+      if (!p) break;
+      const pc = db.customers.data[p.customerId];
+      if (!pc) {
+        alert('关联的客户档案本机已不存在，无法回写');
+        break;
+      }
+      const n = pushProfileToCustomer(p, pc);
+      saveDb();
+      render();
+      alert(n ? `已把 ${n} 项量体数据回写到客户档案 ${pc.customerId}` : '客户档案已是最新，无需回写');
+      break;
+    }
+    case 'save-customer': {
+      if (!p) break;
+      const cid = nextCustomerId();
+      const nc = customerFromProfile(p, cid);
+      nc.customerId = cid;
+      db.customers.ids.push(cid);
+      db.customers.data[cid] = nc;
+      p.customerId = cid;
+      saveDb();
+      render();
+      alert(`已存为客户档案 ${cid}（${nc.meta.name || '未命名'}），后续订单可直接从该档案取数`);
+      break;
+    }
+    case 'reset-customer-measure': {
+      if (!c) break;
+      resetCustomerMeasure(c, act.dataset.key);
+      saveDb();
       render();
       break;
     }
@@ -811,16 +1343,25 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'export-one': {
+      if (c) {
+        const safe = (c.meta.name ?? '').replace(/[\\/:*?"<>|\s]/g, '');
+        download(`${c.customerId}${safe ? '-' + safe : ''}-customer.json`, JSON.stringify(wrapCustomer(c), null, 2));
+        break;
+      }
       if (!p) {
         alert('先建档');
         break;
       }
       const safe = (p.meta.name ?? '').replace(/[\\/:*?"<>|\s]/g, '');
-      download(`${p.personId}${safe ? '-' + safe : ''}.json`, JSON.stringify(wrapProfile(p), null, 2));
+      const linked = p.customerId ? db.customers.data[p.customerId] ?? null : null;
+      download(
+        `${p.personId}${safe ? '-' + safe : ''}.json`,
+        JSON.stringify(wrapProfile(p, linked), null, 2)
+      );
       break;
     }
     case 'export-all': {
-      if (!db.ids.length) {
+      if (!db.ids.length && !db.customers.ids.length) {
         alert('还没有档案');
         break;
       }
@@ -836,6 +1377,7 @@ document.addEventListener('click', (e) => {
       const saved = p.personId;
       const id = copyAsNewOrder(db, p);
       curId = id;
+      curCustomerId = null;
       shownSnap = 0;
       saveDb();
       render();
@@ -853,21 +1395,21 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'remove-image': {
-      const block = NOTE_BLOCKS.find((b) => b.kind === act.dataset.kind);
+      const block = blockFor(act.dataset.kind);
       if (!block) break;
-      const target = p ? p.meta : pendingMeta;
+      const target = act.dataset.kind === 'body' ? (c ? c.meta : p ? p.meta : pendingMeta) : p ? p.meta : pendingMeta;
       const list = target[block.imgKey] ?? [];
       const next = list.filter((img) => img.id !== act.dataset.id);
       if (next.length === list.length) break;
       target[block.imgKey] = next;
-      if (p) saveDb();
+      if (c || p) saveDb();
       render();
       break;
     }
     case 'view-image': {
-      const block = NOTE_BLOCKS.find((b) => b.kind === act.dataset.kind);
+      const block = blockFor(act.dataset.kind);
       if (!block) break;
-      const target = p ? p.meta : pendingMeta;
+      const target = act.dataset.kind === 'body' ? (c ? c.meta : p ? p.meta : pendingMeta) : p ? p.meta : pendingMeta;
       const img = (target[block.imgKey] ?? []).find((x) => x.id === act.dataset.id);
       if (img) showLightbox(img.dataUrl);
       break;
@@ -881,7 +1423,71 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('change', (e) => {
   const t = e.target;
-  const p = cur();
+  const c = curCustomer();
+  if (t.dataset.customerMeta) {
+    if (!c) return;
+    try {
+      setCustomerMeta(c, t.dataset.customerMeta, t.value);
+      saveDb();
+    } catch (err) {
+      alert(err.message);
+    }
+    render();
+    return;
+  }
+  if (t.dataset.customerMeasure) {
+    if (!c) return;
+    try {
+      setCustomerMeasure(c, t.dataset.customerMeasure, Number(t.value), '客户实测');
+      saveDb();
+    } catch (err) {
+      alert(err.message);
+    }
+    render();
+    return;
+  }
+  if (t.dataset.customerSelect !== undefined) {
+    const id = t.value || null;
+    const target = c ? null : cur();
+    if (target) {
+      if (!id) {
+        target.customerId = null;
+        saveDb();
+        render();
+        return;
+      }
+      const pc = db.customers.data[id];
+      if (!pc) {
+        alert('找不到客户档案');
+        render();
+        return;
+      }
+      if (target.cutSheet && !confirm('从客户档案取数会使当前裁剪数据表作废，继续？')) {
+        render();
+        return;
+      }
+      applyCustomerToProfile(target, pc);
+      saveDb();
+      render();
+    } else {
+      const pc = id ? db.customers.data[id] : null;
+      pendingCustomerId = id;
+      if (pc) {
+        Object.assign(pendingMeta, {
+          name: pc.meta.name ?? '',
+          phone: pc.meta.phone ?? '',
+          sex: pc.meta.sex,
+          height: pc.meta.height,
+          weight: pc.meta.weight,
+          size: pc.meta.size,
+          ...bodyFieldsFrom(pc),
+        });
+      }
+      render();
+    }
+    return;
+  }
+  const p = c ? null : cur();
   if (t.dataset.easeReason !== undefined) {
     easeReason = t.value;
     return;
@@ -957,7 +1563,21 @@ function readMeta(p) {
 /* 姓名／联系方式／基础信息：逐字写入，且只刷新侧栏，避免整页重绘吞掉正在输入的另一个字段 */
 document.addEventListener('input', (e) => {
   const t = e.target;
-  const p = cur();
+  const c = curCustomer();
+  if (t.dataset.customerMeta) {
+    if (!c) return;
+    const field = t.dataset.customerMeta;
+    if (field === 'name' || field === 'phone') {
+      c.meta[field] = t.value;
+      saveDb();
+      renderCustomerList(c);
+    } else if (field === 'bodyNote') {
+      c.meta.bodyNote = t.value;
+      saveDb();
+    }
+    return;
+  }
+  const p = c ? null : cur();
   if (t.dataset.note) {
     const target = p ? p.meta : pendingMeta;
     target[t.dataset.note] = t.value;
@@ -990,10 +1610,11 @@ document.getElementById('importFile').addEventListener('change', async (e) => {
 document.getElementById('noteImageFile').addEventListener('change', async (e) => {
   const files = Array.from(e.target.files ?? []);
   e.target.value = '';
-  const block = NOTE_BLOCKS.find((b) => b.kind === uploadKind);
+  const block = blockFor(uploadKind);
   if (!block || !files.length) return;
-  const p = cur();
-  const target = p ? p.meta : pendingMeta;
+  const c = curCustomer();
+  const p = c ? null : cur();
+  const target = uploadKind === 'body' ? (c ? c.meta : p ? p.meta : pendingMeta) : p ? p.meta : pendingMeta;
   const prev = target[block.imgKey] ?? [];
   const room = MAX_IMAGES - prev.length;
   if (room <= 0) {
@@ -1023,7 +1644,7 @@ document.getElementById('noteImageFile').addEventListener('change', async (e) =>
   }
   if (next.length === prev.length) return;
   target[block.imgKey] = next;
-  if (p && !saveDb()) {
+  if ((c || p) && !saveDb()) {
     target[block.imgKey] = prev;
     alert('本地存储空间不足，图片未保存。请删除部分图片或先导出备份。');
   }
