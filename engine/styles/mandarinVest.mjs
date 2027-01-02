@@ -4,7 +4,7 @@ import { solveCollar } from './mandarinJacket.mjs';
 
 /**
  * 中式马甲款式参数默认值。款式私有数据，不进 core。
- * 衣长/领围/胸围/半肩宽已移入量体表（BL / N / B / HS）。
+ * 衣长/领围/胸围/半肩宽已移入量体表（BL / N / B / S）。
  */
 export const MANDARIN_VEST_DEFAULTS = {
   k: 3, // 袖窿深定数
@@ -17,11 +17,11 @@ export const MANDARIN_VEST_DEFAULTS = {
 const EH_RANGE = [0, 10]; // 单侧撇摆允许范围
 
 /**
- * 中式马甲（无袖）。前后片半片 + 袖笼弧，对襟前中开襟。
+ * 中式马甲（无袖）。前后片半片 + 袖窿弧，对襟前中开襟。
  * 输入 measure（尺寸表，衣长/领围/胸围/半肩宽在此）、ease（放量表）、style（款式参数）。
  */
 export function draftMandarinVest({ measure, ease, style }) {
-  const { B, N, BL: L, HS } = measure;
+  const { B, N, BL: L, S } = measure;
   const { eB, eN } = ease;
   const { k, hS, sA, d, eH } = style;
 
@@ -33,12 +33,12 @@ export function draftMandarinVest({ measure, ease, style }) {
   const hemB = wB + eH + d;
   const hemF = wB + eH - d;
   const yArm = wB + k; // (B + eB) / 4 + k
-  const wS = HS; // 半肩宽
+  const wS = S; // 半肩宽
 
   // ---- 领口反解（沿用平裁对襟衫的整体等比缩放模型）
   const { s, aS, dBN, dFN, aSf, arcBack, arcFront, arcTotal } = solveCollar(N_t);
 
-  // ---- 袖笼弧：肩端点沿曲线落到腋点
+  // ---- 袖窿弧：肩端点沿曲线落到腋点
   const armBack = {
     p0: { x: wS, y: hS },
     c: { x: wS, y: yArm },
@@ -96,7 +96,7 @@ export function draftMandarinVest({ measure, ease, style }) {
       labels: [
         { x: wBack * 0.5, y: L + 2.8, text: `下摆 ${round(hemB, 1)}`, anchor: 'middle' },
         { x: aS * 0.5, y: dBN + 2.6, text: `领弧 ${round(arcTotal, 1)}`, anchor: 'middle' },
-        { x: wS + 1.2, y: (hS + yArm) * 0.5, text: `袖笼 ${round(armArcBack, 1)}`, anchor: 'start' },
+        { x: wS + 1.2, y: (hS + yArm) * 0.5, text: `袖窿 ${round(armArcBack, 1)}`, anchor: 'start' },
         { x: 1.2, y: L * 0.5, text: `后中长 ${round(L - dBN, 1)}`, anchor: 'start' },
       ],
     },
@@ -114,7 +114,7 @@ export function draftMandarinVest({ measure, ease, style }) {
       ],
       labels: [
         { x: wFront * 0.5, y: L + 2.8, text: `下摆 ${round(hemF, 1)}`, anchor: 'middle' },
-        { x: wS + 1.2, y: (hS + yArm) * 0.5, text: `袖笼 ${round(armArcFront, 1)}`, anchor: 'start' },
+        { x: wS + 1.2, y: (hS + yArm) * 0.5, text: `袖窿 ${round(armArcFront, 1)}`, anchor: 'start' },
         { x: 1.4, y: L * 0.55, text: '门襟（对襟）', anchor: 'start' },
       ],
     },
@@ -144,7 +144,7 @@ export function draftMandarinVest({ measure, ease, style }) {
   push('CV4', '前肩吃势 0.2', (wS - aSf) - (wS - aS), 0.2, 0.1);
   assertOk(
     'CV5',
-    '袖笼宽为正',
+    '袖窿宽为正',
     wBack > wS && wFront > wS,
     `后 ${round(wBack - wS, 1)} / 前 ${round(wFront - wS, 1)} > 0`
   );

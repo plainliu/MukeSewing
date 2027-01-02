@@ -1,14 +1,15 @@
 /**
- * 客户量体档案：保存一个客户最全的身体数据（全部量体项），与成衣订单分开。
+ * 客户量体档案：保存一个客户最全的身体数据（不含衣长等随款式而定的项），与成衣订单分开。
  * 一件成衣订单既可以手动填写，也可以从客户档案取数；成交前可回写更新客户档案。
  * 这里只放纯数据规则，不碰 DOM 与存储。
  */
 import { recommend } from './measure.mjs';
 import {
+  CUSTOMER_MEASURE_ITEMS,
   LENGTH_TIER_DEFAULT,
   MEASURE_ITEMS,
 } from './data.mjs';
-import { validateBody, refreshReference, recommendedEase, MEASURE_LABELS } from './profile.mjs';
+import { validateBody, refreshReference, recommendedEase, MEASURE_LABELS, migrateLegacyMeasures } from './profile.mjs';
 
 const now = () => new Date().toISOString();
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -39,14 +40,14 @@ function bodyOf(source = {}) {
 }
 
 /**
- * 第 1 步：新建客户量体档案。全部量体项都建档，初始为推荐值。
+ * 第 1 步：新建客户量体档案。身体量体项都建档，初始为推荐值（衣长等随款式项不进档案）。
  */
 export function createCustomer({ id, body }) {
   const b = bodyOf(body);
   validateBody(b);
   const ref = recommend(b, LENGTH_TIER_DEFAULT[b.sex] ?? '中长');
   const measurements = {};
-  for (const key of Object.keys(MEASURE_ITEMS)) {
+  for (const key of CUSTOMER_MEASURE_ITEMS) {
     measurements[key] = {
       value: r1(ref[key]),
       source: 'recommended',
@@ -95,7 +96,7 @@ export function setCustomerMeta(customer, field, raw) {
 export function refreshCustomerReference(customer) {
   const ref = recommend(customer.meta, LENGTH_TIER_DEFAULT[customer.meta.sex] ?? '中长');
   customer.reference = customer.reference ?? {};
-  for (const key of Object.keys(MEASURE_ITEMS)) {
+  for (const key of CUSTOMER_MEASURE_ITEMS) {
     customer.reference[key] = r1(ref[key]);
     const m = customer.measurements[key];
     if (!m || (m.source === 'recommended' && !m.locked)) {
@@ -182,7 +183,7 @@ export function applyCustomerToProfile(
     }
   }
   profile.measurements = profile.measurements ?? {};
-  for (const key of Object.keys(MEASURE_ITEMS)) {
+  for (const key of CUSTOMER_MEASURE_ITEMS) {
     const cm = customer.measurements?.[key];
     const confirmed = cm && cm.source !== 'recommended';
     const prev = profile.measurements[key];
@@ -205,6 +206,11 @@ export function applyCustomerToProfile(
         updatedAt: now(),
       };
     }
+  }
+  // 衣长等随款式项已不进客户档案：旧订单上来源为 customer 的，转成订单自己的实测值
+  for (const key of Object.keys(MEASURE_ITEMS)) {
+    const it = profile.measurements[key];
+    if (it && MEASURE_ITEMS[key].perGarment && it.source === 'customer') it.source = 'measured';
   }
   profile.measureVersion = (profile.measureVersion ?? 1) + 1;
   profile.cutSheet = null;
@@ -229,7 +235,7 @@ export function pushProfileToCustomer(profile, customer) {
   customer.measurements = customer.measurements ?? {};
   customer.revisions = customer.revisions ?? [];
   let changed = 0;
-  for (const key of Object.keys(MEASURE_ITEMS)) {
+  for (const key of CUSTOMER_MEASURE_ITEMS) {
     const it = profile.measurements?.[key];
     if (!it || it.source === 'recommended') continue;
     const prev = customer.measurements[key];
@@ -261,7 +267,7 @@ export function customerFromProfile(profile, id) {
   for (const f of BODY_EXTRA_FIELDS) {
     if (profile.meta?.[f] !== undefined) customer.meta[f] = cloneExtra(profile.meta[f]);
   }
-  for (const key of Object.keys(MEASURE_ITEMS)) {
+  for (const key of CUSTOMER_MEASURE_ITEMS) {
     const it = profile.measurements?.[key];
     if (it && it.source !== 'recommended') {
       customer.measurements[key] = {
@@ -277,6 +283,7 @@ export function customerFromProfile(profile, id) {
 
 /** 补齐旧客户档案缺失的字段与量体项（只补缺，不覆盖已有实测） */
 export function ensureCustomerItems(customer) {
+  migrateLegacyMeasures(customer);
   customer.customerId = customer.customerId ?? 'c0000';
   customer.meta = bodyOf(customer.meta ?? {});
   customer.measurements = customer.measurements ?? {};
@@ -285,7 +292,14 @@ export function ensureCustomerItems(customer) {
   customer.measureVersion = customer.measureVersion ?? 1;
   const ref = recommend(customer.meta, LENGTH_TIER_DEFAULT[customer.meta.sex] ?? '中长');
   customer.meta.bmi = r2(ref.meta.bmi);
-  for (const key of Object.keys(MEASURE_ITEMS)) {
+  // 旧档案里存过的衣长等随款式项：客户档案不再保留，读档时清掉
+  for (const key of Object.keys(customer.measurements)) {
+    if (MEASURE_ITEMS[key]?.perGarment) delete customer.measurements[key];
+  }
+  for (const key of Object.keys(customer.reference)) {
+    if (MEASURE_ITEMS[key]?.perGarment) delete customer.reference[key];
+  }
+  for (const key of CUSTOMER_MEASURE_ITEMS) {
     if (!customer.measurements[key]) {
       customer.measurements[key] = {
         value: r1(ref[key]),

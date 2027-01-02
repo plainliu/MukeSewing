@@ -42,6 +42,7 @@ function pathOf(cmds) {
       if (c.t === 'M') return `M ${c.x} ${c.y}`;
       if (c.t === 'L') return `L ${c.x} ${c.y}`;
       if (c.t === 'Q') return `Q ${c.cx} ${c.cy} ${c.x} ${c.y}`;
+      if (c.t === 'C') return `C ${c.c1x} ${c.c1y} ${c.c2x} ${c.c2y} ${c.x} ${c.y}`;
       return 'Z';
     })
     .join(' ');
@@ -146,7 +147,11 @@ export function renderSheet({ pieces, title = '', subtitle = '', tables = [] }) 
       const lines = (piece.lines ?? [])
         .map(
           (l) =>
-            `<line x1="${l.x1}" y1="${l.y1}" x2="${l.x2}" y2="${l.y2}" class="${l.type ?? 'foldV'}"/>`
+            `<line x1="${l.x1}" y1="${l.y1}" x2="${l.x2}" y2="${l.y2}" class="${l.type ?? 'foldV'}"/>` +
+            // 端点黑点：给参考虚线的收尾做记号，避免虚线末端看不清
+            (l.endDot
+              ? `<circle cx="${l.x2}" cy="${l.y2}" r="0.45" class="dotk"/>`
+              : '')
         )
         .join('');
       const g = piece.grain;
@@ -158,6 +163,7 @@ export function renderSheet({ pieces, title = '', subtitle = '', tables = [] }) 
       return `<g transform="translate(${tx.toFixed(2)},${ty.toFixed(2)})">
       <text x="${box.minX.toFixed(2)}" y="${(box.minY - 2.6).toFixed(2)}" class="pname">${piece.name}</text>
       <path d="${pathOf(piece.cmds)}" class="outline"/>
+      ${(piece.extra ?? []).map((cmds) => `<path d="${pathOf(cmds)}" class="alt"/>`).join('')}
       ${lines}
       ${grain}
       ${dots}
@@ -169,9 +175,11 @@ export function renderSheet({ pieces, title = '', subtitle = '', tables = [] }) 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" width="100%" style="max-width:1100px;background:#fff">
   <style>
     .outline { fill: #f6f6f4; stroke: #1f1f1f; stroke-width: 0.28; stroke-linejoin: round; }
+    .alt { fill: none; stroke: #8a6d3b; stroke-width: 0.24; stroke-dasharray: 1.8 1.2; }
     .dim { fill: #5b5b5b; font: 2.6px ${FONT}; }
     .pname { fill: #1f1f1f; font: 3px ${FONT}; font-weight: 600; }
     .dot { fill: #c0392b; }
+    .dotk { fill: #1f1f1f; }
     .grain { stroke: #9a9a9a; stroke-width: 0.16; stroke-dasharray: 1.4 1.1; fill: none; }
     .foldM { stroke: #1f1f1f; stroke-width: 0.2; stroke-dasharray: 2 1; fill: none; }
     .foldV { stroke: #1f1f1f; stroke-width: 0.13; stroke-dasharray: 0.7 0.7; fill: none; }

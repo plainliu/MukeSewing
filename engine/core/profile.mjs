@@ -217,16 +217,14 @@ export function resetEase(profile, key, reason = '重置为推荐值') {
 /**
  * R3：从成品尺寸反解放量。绝不直接写成衣尺寸，而是回写放量表。
  */
-export function resolveEase(profile, part, finished, style) {
+export function resolveEase(profile, part, finished) {
   const m = profile.measurements;
   const map = {
     胸围: { key: 'eB', net: m.B.value },
-    腹围: { key: 'eA', net: m.A.value },
     领围: { key: 'eN', net: m.N.value },
-    肩宽: { key: 'eS', net: m.S.value },
-    袖笼围: { key: 'eAH', net: m.AH.value },
+    半肩宽: { key: 'eS', net: m.S.value },
+    袖窿围: { key: 'eAH', net: m.AH.value },
     袖肥: { key: 'eUA', net: m.UA.value },
-    袖口围: { key: 'eC', net: style.CF },
   };
   const hit = map[part];
   if (!hit) throw new Error(`不支持反解的部件：${part}（可选 ${Object.keys(map).join(' / ')}）`);
@@ -255,10 +253,43 @@ export function migrateStyleIds(profile) {
 }
 
 /**
+ * 旧档案迁移（订单与客户档案共用，都按 measurements / reference 存数据）：
+ * 1. 通袖长（两袖口之间，>100）→ 半肩袖长（后中到袖口，折半）
+ * 2. S 原为总肩宽、另有 HS 半肩宽 → S 即半肩宽、HS 取消
+ */
+export function migrateLegacyMeasures(record) {
+  const ms = record?.measurements;
+  if (!ms) return record;
+  // 半肩袖长不会超过 100cm，超过一律按旧口径的通袖长折半
+  if (ms.SL && Number(ms.SL.value) > 100) {
+    ms.SL = { ...ms.SL, value: r1(Number(ms.SL.value) / 2), updatedAt: now() };
+    if (record.reference) record.reference.SL = ms.SL.value;
+  }
+  if (!ms.HS) return record;
+  const oldS = ms.S ?? {};
+  const oldHS = ms.HS;
+  const hsConfirmed = oldHS.source && oldHS.source !== 'recommended';
+  const value = r1(hsConfirmed ? Number(oldHS.value) : Number(oldS.value) / 2);
+  ms.S = {
+    ...oldS,
+    value,
+    source: hsConfirmed ? oldHS.source : oldS.source ?? 'recommended',
+    updatedAt: now(),
+  };
+  delete ms.HS;
+  if (record.reference) {
+    record.reference.S = value;
+    delete record.reference.HS;
+  }
+  return record;
+}
+
+/**
  * 旧档案补齐：把后加的量体项、放量项、档位按当前模型填齐。
  * 只补缺，不覆盖已有值和实测标记。
  */
 export function ensureProfileItems(profile) {
+  migrateLegacyMeasures(profile);
   profile.styleKey = profile.styleKey ?? DEFAULT_STYLE;
   profile.meta = profile.meta ?? {};
   if (!profile.meta.garmentName) profile.meta.garmentName = STYLES[profile.styleKey]?.label ?? '';
@@ -307,16 +338,24 @@ export function buildCutSheet({ profile, draft, ease, style }) {
     styleParams: { ...style },
     rows: [
       { part: '胸围', net: m.B.value, ease: ease.eB, finished: r1(m.B.value + ease.eB) },
-      { part: '腹围', net: m.A.value, ease: ease.eA, finished: r1(m.A.value + ease.eA) },
+      { part: '腰围', net: m.W.value, ease: '—', finished: r1(m.W.value) },
+      { part: '腹围', net: m.A.value, ease: '—', finished: r1(m.A.value) },
+      { part: '臀围', net: m.H.value, ease: '—', finished: r1(m.H.value) },
       { part: '下摆围', net: null, ease: `4×${style.eH}`, finished: r1(d.hemWidth) },
+      { part: '底摆起翘', net: null, ease: '单侧下摆宽 × 1/10', finished: r1(d.hemRise) },
+      { part: '单侧收腰', net: null, ease: `款式参数 wIn=${style.wIn ?? 3}`, finished: r1(d.waistIn) },
       { part: '领围', net: m.N.value, ease: ease.eN, finished: r1(m.N.value + ease.eN) },
-      { part: '肩宽', net: m.S.value, ease: ease.eS, finished: r1(m.S.value + ease.eS) },
-      { part: '袖笼围', net: m.AH.value, ease: ease.eAH, finished: r1(m.AH.value + ease.eAH) },
+      { part: '领宽', net: null, ease: '领围 / 6 − 0.5', finished: r1(d.aS) },
+      { part: '前领深', net: null, ease: '领围 / 4 − 1', finished: r1(d.dFN) },
+      { part: '后领深', net: null, ease: `款式参数 dBN=${style.dBN ?? 2}`, finished: r1(d.dBN) },
+      { part: '领口弧长', net: null, ease: '2×(后领弧+前领弧)', finished: r1(d.arcTotal) },
+      { part: '半肩宽', net: m.S.value, ease: ease.eS, finished: r1(m.S.value + ease.eS) },
+      { part: '袖窿围', net: m.AH.value, ease: ease.eAH, finished: r1(m.AH.value + ease.eAH) },
       { part: '袖肥', net: m.UA.value, ease: ease.eUA, finished: r1(m.UA.value + ease.eUA) },
-      { part: '袖口围', net: style.CF, ease: ease.eC, finished: r1(style.CF + ease.eC) },
+      { part: '袖口围', net: style.CF, ease: '—', finished: r1(style.CF) },
       { part: '衣长(肩线下量)', net: m.BL.value, ease: '—', finished: r1(m.BL.value) },
-      { part: '通袖长', net: m.SL.value, ease: '—', finished: r1(m.SL.value) },
-      { part: '领高', net: m.CH.value, ease: '—', finished: r1(m.CH.value) },
+      { part: '半肩袖长', net: m.SL.value, ease: '—', finished: r1(m.SL.value) },
+      { part: '后领高', net: m.CH.value, ease: '—', finished: r1(m.CH.value) },
     ],
     derived: [
       { part: '腋点深', value: r1(d.yArm) },
@@ -326,7 +365,7 @@ export function buildCutSheet({ profile, draft, ease, style }) {
       { part: '领口弧长', value: r1(d.arcTotal) },
       { part: '袖下缝长', value: r1(d.LsB) },
       { part: '单侧撇摆', value: r1(style.eH) },
-      { part: '后片半宽/前片半宽', value: `${r1(d.wBack)} / ${r1(d.wFront)}` },
+      { part: '衣身半宽', value: r1(d.wB) },
     ],
     checks: draft.checks,
     signoff: { signed: false, at: null, by: null },
@@ -354,7 +393,7 @@ function buildVestCutSheet({ profile, draft, ease, style }) {
       { part: '胸围', net: m.B.value, ease: ease.eB, finished: r1(m.B.value + ease.eB) },
       { part: '下摆围', net: null, ease: `4×${style.eH}`, finished: r1(d.hemWidth) },
       { part: '领围', net: m.N.value, ease: ease.eN, finished: r1(m.N.value + ease.eN) },
-      { part: '半肩宽', net: m.HS.value, ease: '—', finished: r1(m.HS.value) },
+      { part: '半肩宽', net: m.S.value, ease: '—', finished: r1(m.S.value) },
       { part: '衣长(肩线下量)', net: m.BL.value, ease: '—', finished: r1(m.BL.value) },
     ],
     derived: [
@@ -363,8 +402,8 @@ function buildVestCutSheet({ profile, draft, ease, style }) {
       { part: '前领深', value: r1(d.dFN) },
       { part: '后领深', value: r1(d.dBN) },
       { part: '领口弧长', value: r1(d.arcTotal) },
-      { part: '后袖笼弧长', value: r1(d.armArcBack) },
-      { part: '前袖笼弧长', value: r1(d.armArcFront) },
+      { part: '后袖窿弧长', value: r1(d.armArcBack) },
+      { part: '前袖窿弧长', value: r1(d.armArcFront) },
       { part: '侧缝长', value: r1(d.sideSeamBack) },
       { part: '单侧撇摆', value: r1(style.eH) },
       { part: '后片半宽/前片半宽', value: `${r1(d.wBack)} / ${r1(d.wFront)}` },

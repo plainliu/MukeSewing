@@ -48,7 +48,7 @@ export function mannequinSvg({ meta = {}, measurements = {} } = {}) {
   const B = m('B', 84);
   const W = m('W', 68);
   const A = m('A', B * 0.96);
-  const S = m('S', 38);
+  const S = m('S', 19); // 半肩宽
   const N = m('N', 36);
   const BH = clamp(m('BH', height * 0.155), height * 0.08, height * 0.25);
   const WH = clamp(m('WH', height * 0.26), BH + height * 0.05, height * 0.36);
@@ -101,7 +101,7 @@ export function mannequinSvg({ meta = {}, measurements = {} } = {}) {
 
   // 正面半宽（cm → px）。宽度随围度、肩宽、领围变化
   const neckW = clamp(N * P.neckW * PX, 12, 34);
-  const shoulderW = clamp((S / 2) * P.shoulder * PX, 34, 92);
+  const shoulderW = clamp(S * P.shoulder * PX, 34, 92);
   const bustW = clamp(B * P.bustW * PX, 30, 92);
   const waistW = clamp(W * P.waistW * PX, 22, 84);
   // 量体表只有腹围没有臀围：按性别用腹围/腰围估算臀部体量（女性臀部略宽于胸围，男性臀窄于胸围）

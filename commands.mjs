@@ -51,7 +51,7 @@ const num = (v, d) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? 
 const r1 = (v) => (Number.isFinite(v) ? v.toFixed(1) : '—');
 const SOURCE_CN = { recommended: '推荐', measured: '实测', adjusted: '调整' };
 
-/** 量体表快照；命令行允许临时覆盖衣长/通袖长/领高，但不写回档案 */
+/** 量体表快照；命令行允许临时覆盖衣长/半肩袖长/领高，但不写回档案 */
 function measureOf(profile, opts = {}) {
   const measure = Object.fromEntries(
     Object.keys(MEASURE_LABELS).map((k) => [k, profile.measurements[k]?.value])
@@ -70,7 +70,6 @@ function makeStyle(opts) {
   return {
     ...MANDARIN_JACKET_DEFAULTS,
     CF: num(opts.cuff, MANDARIN_JACKET_DEFAULTS.CF),
-    d: num(opts.d, MANDARIN_JACKET_DEFAULTS.d),
     eH: num(opts.hem, MANDARIN_JACKET_DEFAULTS.eH),
   };
 }
@@ -107,7 +106,7 @@ function draftOf(profile, styleKey, ease, style, opts = {}) {
   if (styleKey === 'mandarinVest') {
     return draftMandarinVest({ measure, ease, style });
   }
-  return draftMandarinJacket({ measure, ease, style });
+  return draftMandarinJacket({ measure, ease, style, sex: profile.meta.sex });
 }
 
 function printProfile(profile) {

@@ -6,7 +6,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
  * 推荐值推算（规格书 2.5）。只推人体尺寸，不推放量与款式参数。
  * 入口：性别 / 身高 / 体重 / 分码；衣长按档位系数推。
  *
- * 围度与肩宽沿用码表；衣长/胸高/腰高/通袖长等为按身高的经验比例，
+ * 围度沿用码表（半肩宽取码表 S0 的一半）；衣长/胸高/腰高/半肩袖长等为按身高的经验比例，
  * 属脚手架数值，标记为推荐值，待实物校核（见规格书 2.5、2.1 的分层约定）。
  */
 export function recommend(body, tier) {
@@ -30,16 +30,18 @@ export function recommend(body, tier) {
     B,
     W: anchor.W0 * fW,
     N: anchor.N0 * sH,
-    S: anchor.S0 * sH,
-    HS: (anchor.S0 * sH) / 2, // 半肩宽
+    S: (anchor.S0 * sH) / 2, // 半肩宽（码表给的是总肩宽，折半）
     // 以下为按身高/胸围的经验初值（脚手架，不是版型依据）
     BL: height * ratio, // 衣长（肩线下量）
     BH: height * 0.155, // 胸高
     WH: height * 0.26, // 腰高
+    AbH: height * 0.3, // 腹高
+    HH: height * 0.34, // 臀高
     CH: 4.5, // 领高
     A: B * 0.98, // 腹围
-    SL: height * 0.95, // 通袖长
-    AH: B * 0.45 + 2, // 袖笼围
+    H: B * 1.02, // 臀围
+    SL: height * 0.475, // 半肩袖长（后中到袖口，两侧合计即通袖长）
+    AH: B * 0.45 + 2, // 袖窿围
     UA: B * 0.3 + 2, // 袖肥
     meta: {
       anchor,

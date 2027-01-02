@@ -47,12 +47,15 @@ import {
 } from './importer.mjs';
 import {
   BODY_LIMITS,
+  CUSTOMER_MEASURE_ITEMS,
   DEFAULT_STYLE,
   EASE_LABELS,
   EASE_RANGE,
+  EASE_TIPS,
   FABRIC_WIDTH,
   LENGTH_TIERS,
   LENGTH_TIER_DEFAULT,
+  MEASURE_ITEMS,
   STYLES,
   easeSuggestion,
 } from '../engine/core/data.mjs';
@@ -137,6 +140,28 @@ let noteSaveTimer = null;
 const r1 = (v) => (Number.isFinite(Number(v)) ? (Math.round(Number(v) * 10) / 10).toFixed(1) : '—');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const nowIso = () => new Date().toISOString().replace('T', ' ').slice(0, 16);
+
+/**
+ * 量体单分区：把量体项按登记表 group 连续归并。
+ * 只有一行的分区不画小标题，避免马甲 / 马面裙那种短量体单被切碎。
+ */
+function measureSections(keys) {
+  const sections = [];
+  for (const k of keys) {
+    const group = MEASURE_ITEMS[k]?.group ?? '';
+    const last = sections[sections.length - 1];
+    if (last && last.group === group) last.keys.push(k);
+    else sections.push({ group, keys: [k] });
+  }
+  return sections;
+}
+
+/** 分区小标题行（colspan 跟随量体表列数） */
+const groupRow = (group, cols) => `<tr class="grp"><td colspan="${cols}">${esc(group)}</td></tr>`;
+
+/** 量体要点：悬停或点击小图标才展开，表格本身保持一行一项 */
+const tipIcon = (k, tip = MEASURE_ITEMS[k]?.tip) =>
+  tip ? `<span class="measure-tip" aria-label="量体要点：${esc(tip)}" data-tip="${esc(tip)}">?</span>` : '';
 
 function loadDb() {
   let stored;
@@ -369,7 +394,7 @@ function makeDraft(p, styleKey, ease, style) {
   if (styleKey === 'mandarinVest') {
     return draftMandarinVest({ measure, ease, style });
   }
-  return draftMandarinJacket({ measure, ease, style });
+  return draftMandarinJacket({ measure, ease, style, sex: p.meta.sex });
 }
 
 function buildCurrent() {
@@ -517,7 +542,7 @@ function renderMannequin() {
       fillRecommendedValues(meta, stored, values, pendingTier ?? LENGTH_TIER_DEFAULT[meta.sex] ?? '中长');
     }
     box.innerHTML = mannequinSvg({ meta, measurements: values });
-    legend.textContent = `${meta.sex === 'male' ? '男' : '女'} · 身高 ${r1(meta.height)}cm · 胸围 ${r1(values.B)} · 腰围 ${r1(values.W)} · 腹围 ${r1(values.A)} · 肩宽 ${r1(values.S)} · 领围 ${r1(values.N)}`;
+    legend.textContent = `${meta.sex === 'male' ? '男' : '女'} · 身高 ${r1(meta.height)}cm · 胸围 ${r1(values.B)} · 腰围 ${r1(values.W)} · 腹围 ${r1(values.A)} · 半肩宽 ${r1(values.S)} · 领围 ${r1(values.N)}`;
   } catch {
     box.innerHTML = '<p class="empty">填入有效身体数据后显示人台</p>';
     legend.textContent = '';
@@ -708,15 +733,14 @@ function customerView(c) {
   const sizes = ['S', 'M', 'L'];
   const postures = Array.isArray(m.postureIssues) ? m.postureIssues : [];
   const bodyImages = Array.isArray(m.bodyImages) ? m.bodyImages : [];
-  const rows = Object.keys(MEASURE_LABELS)
-    .map((k) => {
-      const it = c.measurements[k];
-      const rec = r1(c.reference[k]);
-      const measured = it.source !== 'recommended';
-      const tag = measured ? '<span class="tag mes">实测</span>' : '<span class="tag rec">推荐</span>';
-      const note = measured ? '客户实测' : '置信 ' + (it.confidence * 100).toFixed(0) + '%';
-      return `<tr>
-        <td>${MEASURE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span></td>
+  const customerRow = (k) => {
+    const it = c.measurements[k];
+    const rec = r1(c.reference[k]);
+    const measured = it.source !== 'recommended';
+    const tag = measured ? '<span class="tag mes">实测</span>' : '<span class="tag rec">推荐</span>';
+    const note = measured ? '客户实测' : '置信 ' + (it.confidence * 100).toFixed(0) + '%';
+    return `<tr>
+        <td style="white-space:nowrap">${MEASURE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span>${tipIcon(k)}</td>
         <td style="width:96px"><input type="number" step="0.5" data-customer-measure="${k}" value="${it.value}"></td>
         <td>${tag}</td>
         <td style="color:var(--ink-3);font-size:11px">${note}
@@ -725,7 +749,9 @@ function customerView(c) {
           </div>
         </td>
       </tr>`;
-    })
+  };
+  const rows = measureSections(CUSTOMER_MEASURE_ITEMS)
+    .map((s) => (s.keys.length > 1 && s.group ? groupRow(s.group, 4) : '') + s.keys.map(customerRow).join(''))
     .join('');
   const orders = db.ids.filter((id) => db.data[id]?.customerId === c.customerId);
   const orderHtml = orders.length
@@ -784,7 +810,7 @@ function customerView(c) {
         <span class="hint" style="margin:0">新订单自动带入已实测的身体数据</span>
       </div>
       <div style="margin-top:14px">
-        <div class="side-head" style="margin-bottom:6px">身体数据（全部量体项）<span style="font-weight:400;color:var(--ink-3)">实测项会带入订单</span></div>
+        <div class="side-head" style="margin-bottom:6px">身体数据（不含衣长等随款式项）<span style="font-weight:400;color:var(--ink-3)">实测项会带入订单</span></div>
         <table><thead><tr><th>部位</th><th>值 cm</th><th>来源</th><th>备注</th></tr></thead><tbody>${rows}</tbody></table>
       </div>
       <div style="margin-top:14px">
@@ -892,26 +918,25 @@ function step2(p) {
     ? ''
     : (() => {
         const required = new Set(spec.required);
-        const rows = spec.measureItems
-          .map((k) => {
-            const it = p.measurements[k];
-            const tag =
-              it.source === 'recommended'
-                ? '<span class="tag rec">推荐</span>'
-                : it.source === 'customer'
-                  ? '<span class="tag mes">客户档案</span>'
-                  : '<span class="tag mes">实测</span>';
-            const rec = r1(p.reference[k]);
-            const changed = it.source !== 'recommended' || Number(it.value) !== Number(p.reference[k]);
-            const note =
-              it.source === 'recommended'
-                ? '置信 ' + (it.confidence * 100).toFixed(0) + '%'
-                : it.source === 'customer'
-                  ? '取自客户档案'
-                  : '手工录入';
-            const role = required.has(k) ? '' : '<span class="tag" style="margin-left:4px">仅记录</span>';
-            return `<tr>
-              <td>${MEASURE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span></td>
+        const measureRow = (k) => {
+          const it = p.measurements[k];
+          const tag =
+            it.source === 'recommended'
+              ? '<span class="tag rec">推荐</span>'
+              : it.source === 'customer'
+                ? '<span class="tag mes">客户档案</span>'
+                : '<span class="tag mes">实测</span>';
+          const rec = r1(p.reference[k]);
+          const changed = it.source !== 'recommended' || Number(it.value) !== Number(p.reference[k]);
+          const note =
+            it.source === 'recommended'
+              ? '置信 ' + (it.confidence * 100).toFixed(0) + '%'
+              : it.source === 'customer'
+                ? '取自客户档案'
+                : '手工录入';
+          const role = required.has(k) ? '' : '<span class="tag" style="margin-left:4px">仅记录</span>';
+          return `<tr>
+              <td style="white-space:nowrap">${MEASURE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span>${tipIcon(k)}</td>
               <td style="width:96px"><input type="number" step="0.5" data-measure="${k}" value="${it.value}"></td>
               <td>${tag}${role}</td>
               <td style="color:var(--ink-3);font-size:11px">${note}
@@ -920,7 +945,9 @@ function step2(p) {
                 </div>
               </td>
             </tr>`;
-          })
+        };
+        const rows = measureSections(spec.measureItems)
+          .map((s) => (s.keys.length > 1 && s.group ? groupRow(s.group, 4) : '') + s.keys.map(measureRow).join(''))
           .join('');
         const lengthHint = hasLength ? ` · 衣长按「${tierOf(p)}」档推荐（档位在建档里改）` : '';
         return `<div style="margin-top:14px">
@@ -942,7 +969,6 @@ function step2(p) {
 /* ---- 步骤 3 ---- */
 function step3(p) {
   const spec = STYLES[p.styleKey] ?? STYLES[DEFAULT_STYLE];
-  const sp = p.styleParams[p.styleKey] ?? {};
   const rows = spec.easeItems
     .map((k) => {
       const meta = p.ease.meta?.[k] ?? {};
@@ -955,11 +981,11 @@ function step3(p) {
         : `<span class="tag">基线</span>`;
       const rangeText = sug ? `建议 ${sug.min}~${sug.max}` : `${lo}~${hi}`;
       const measureKey = EASE_MEASURE_KEY[k];
-      const net = measureKey ? p.measurements[measureKey]?.value : k === 'eC' ? sp.CF : undefined;
+      const net = measureKey ? p.measurements[measureKey]?.value : undefined;
       const netText = net === undefined || net === null || !Number.isFinite(Number(net)) ? '—' : r1(net);
-      const netTitle = measureKey ? '量体表数值，只读' : k === 'eC' ? '袖口围（款式参数，只读）' : '无对应净尺寸';
+      const netTitle = measureKey ? '量体表数值，只读' : '无对应净尺寸';
       return `<tr>
-        <td>${EASE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span></td>
+        <td>${EASE_LABELS[k]}<span style="color:var(--ink-3);font-size:11px;margin-left:4px">${k}</span>${tipIcon(k, EASE_TIPS[k])}</td>
         <td class="num" style="width:62px;color:var(--ink-2)" title="${netTitle}">${netText}</td>
         <td style="width:88px"><input type="number" step="0.5" data-ease="${k}" value="${p.ease.values[k]}"></td>
         <td style="width:76px;color:var(--ink-3);font-size:11px">${rangeText}</td>
@@ -994,8 +1020,13 @@ function step4(p) {
     key === DEFAULT_STYLE
       ? [
           ['CF', '袖口围'],
-          ['d', '后片加放'],
           ['eH', '单侧撇摆'],
+          ['wIn', '单侧收腰（女装）'],
+          [
+            'dBN',
+            '后领深',
+            '女性 1.1~1.5；男性 1.8~2.3；老年人 2~2.5。体态问题严重（驼背、颈前倾）需要加深',
+          ],
         ]
       : key === 'mandarinVest'
         ? [
@@ -1015,8 +1046,8 @@ function step4(p) {
 
   const paramHtml = fields
     .map(
-      ([f, label]) =>
-        `<div class="field"><label>${label}</label><input type="number" step="0.5" data-style="${f}" value="${sp[f]}"></div>`
+      ([f, label, tip]) =>
+        `<div class="field"><label>${label}${tip ? tipIcon(null, tip) : ''}</label><input type="number" step="0.5" data-style="${f}" value="${sp[f]}"></div>`
     )
     .join('');
 
@@ -1026,7 +1057,7 @@ function step4(p) {
       <div class="side-head" style="margin-bottom:8px">款式在步骤 1 选定
         <span style="font-weight:400;color:var(--ink-3)">${
           key === DEFAULT_STYLE
-            ? '衣长/领高/通袖长在量体表里'
+            ? '衣长/后领高/半肩袖长在量体表里'
             : key === 'mandarinVest'
               ? '衣长/领围/胸围/半肩宽在量体表里'
               : '腰口净尺寸取量体表的腰围'
@@ -1116,6 +1147,15 @@ function step5(p) {
 /* ---------------- 交互 ---------------- */
 
 document.addEventListener('click', (e) => {
+  // 量体要点图标：点击展开/收起，点别处自动收起（触屏没有 hover）
+  const tipEl = e.target.closest('.measure-tip');
+  for (const el of document.querySelectorAll('.measure-tip.on')) {
+    if (el !== tipEl) el.classList.remove('on');
+  }
+  if (tipEl) {
+    tipEl.classList.toggle('on');
+    return;
+  }
   const del = e.target.closest('[data-act="del"]');
   if (del) {
     const id = del.dataset.id;
